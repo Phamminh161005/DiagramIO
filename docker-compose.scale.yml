@@ -22,8 +22,9 @@ services:
       SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: ${APP_POOL_SIZE:-4}
       SHUTDOWN_TIMEOUT: 20s
     # Heap tính theo RAM của container (JAVA_TOOL_OPTIONS trong Dockerfile: 75%); không giới hạn thì mỗi bản sao
-    # tưởng mình có cả RAM của máy
-    mem_limit: ${APP_MEMORY:-1g}
+    # tưởng mình có cả RAM của máy. 2 GB (heap 1,5 GB) mỗi bản sao: phiên b4 cho thấy heap dưới 1 GB không đủ cho cache
+    # trong JVM cộng sơ đồ lớn (tới 2 MB) khi có tải, G1 thất bại khi chép đối tượng và phải Full GC (ADR-0006)
+    mem_limit: ${APP_MEMORY:-2g}
     healthcheck:
       # Readiness trên cổng quản trị, chỉ nghe 127.0.0.1 bên trong container
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/actuator/health/readiness"]

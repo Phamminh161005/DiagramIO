@@ -14,7 +14,7 @@ bench/
 │   ├── run_one.sh             một lần đo: reset CSDL và Redis, chạy app (hoặc N instance sau Nginx), thu số liệu,
 │   │                          chạy k6, gây sự cố của W7
 │   ├── explain.sh             EXPLAIN (ANALYZE, BUFFERS) các truy vấn danh sách, tìm kiếm, link, lịch sử
-│   └── run_matrix.sh          chạy cả một ma trận đo (b12, b3, b4, tune, m0, quick) rồi tổng hợp báo cáo
+│   └── run_matrix.sh          chạy cả một ma trận đo (b12, b3, b4, b4r, tune, m0, quick) rồi tổng hợp báo cáo
 ├── seed/gen.py                sinh dữ liệu xác định theo seed (CSV cho COPY, fixture cho k6)
 ├── k6/                        kịch bản tải: w1.js (chuỗi của pha 1), w2.js (hỗn hợp đọc/ghi; W3 = W2 sơ đồ lớn)
 ├── collect/                   thu số liệu phía server: CPU theo tiến trình, Prometheus của app, thống kê PostgreSQL
@@ -37,7 +37,8 @@ Số câu SQL mỗi request không phụ thuộc phần cứng nên được đo
 4. Chạy ở chế độ nền để không phụ thuộc trình duyệt: **Save Version → Save & Run All (Commit)**. Thời gian (giới hạn của Kaggle là 12 giờ):
    - `b12`: C0 (`v2.0-m0`), C1 (B1, `v2.1-b1`), C2 (B2, cache `local`), C3 (B2, cache `two-level`) xen kẽ: khoảng 6,5-7 giờ với `REPS=3`, 4,7 giờ với `REPS=2` (phiên `20261126-144513-b12`);
    - `b3`: phần đóng góp của B3 (cache token chia sẻ) trên nền B2, cùng một jar bật/tắt bằng `diagramio.cache.share-tokens`: C2, C3 (không cache token) so với C2b3, C3b3; W2 400 và 700 req/s, sức chứa, warm-up 180 giây; khoảng 3,5 giờ với `REPS=2`;
-   - `b4`: mở rộng ngang (B4): C3 (một app nghe thẳng) so với C4x1, C4x2, C4x3 (1, 2, 3 instance sau Nginx), cùng tổng heap và tổng số kết nối CSDL; W2 400, 700 req/s (warm-up tăng dần) và sức chứa; W7 và W7r ở C4x3; khoảng 4,5 giờ với `REPS=2`;
+   - `b4`: mở rộng ngang (B4): C3 (một app nghe thẳng) so với C4x1, C4x2, C4x3 (1, 2, 3 instance sau Nginx), cùng tổng heap và tổng số kết nối CSDL; W2 400, 700 req/s (warm-up tăng dần) và sức chứa; W7 và W7r ở C4x3; 3,7 giờ với `REPS=2` (phiên `20261128-050730-b4`);
+   - `b4r`: đo lại B4 sau ba sửa đổi phiên `b4` cho thấy cần (Nginx giữ body trong bộ nhớ, khởi động lại cuốn chiếu chờ JVM ấm, heap riêng cho mỗi instance): C3, C4x1, C4x3 (heap chia đều như `b4`), C4x3h (mỗi instance 2 GB); W2 400 req/s và sức chứa; W7 ở C4x3h; W7r ở C4x3 và C4x3h; khoảng 3,5-4 giờ với `REPS=2`;
    - `tune`: tinh chỉnh runtime của B1 (pool Hikari 20, virtual threads), khoảng 1,5 giờ;
    - `m0`: chỉ C0, khoảng 3,5 giờ.
 5. Khi xong, tải `results.tgz` trong tab **Output**, giải nén vào `bench/results/` của repo, rồi commit các file tóm tắt (mục 5).
@@ -70,9 +71,9 @@ docker cp diagramio-bench:/tmp/results ./bench-results-local    # xem report.md 
 | W2 | Hỗn hợp 85% đọc / 15% ghi trên dữ liệu 50.000 sơ đồ, sơ đồ "nóng" theo phân bố Zipf | Mở: tốc độ đến cố định 200, 500, 800 req/s; và tăng dần từng bậc để tìm sức chứa |
 | W3 | W2 chỉ trên sơ đồ 500 KB - 1,5 MB | Mở: 20, 50 req/s; và tìm sức chứa |
 | W7 | W2 qua 3 instance sau Nginx; `kill -9` instance 1 ở giây 60 của pha đo, bật lại ở giây 120 | Mở: 400 req/s |
-| W7r | W2 qua 3 instance; từ giây 50 của pha đo, lần lượt từng instance: Nginx thôi gửi, tắt êm, khởi động lại, nhận lại traffic | Mở: 400 req/s, pha đo 300 giây |
+| W7r | W2 qua 3 instance; từ 1/6 pha đo, lần lượt từng instance: Nginx thôi gửi, tắt êm, khởi động lại, nhận lại traffic, rồi chờ `ROLL_SETTLE` giây trước instance kế tiếp | Mở: 400 req/s; `b4`: pha đo 300 giây, chờ 5 giây; `b4r`: 420 giây, chờ 60 giây |
 
-Mức tải theo ma trận: `m0` dùng đúng bảng trên. `b12` dùng W1 50 VU; W2 200, 400 req/s và sức chứa (bậc 100); W3 20 req/s và sức chứa (bắt đầu 10, bậc 20 req/s, để các cấu hình có cache vẫn vừa thời gian của phiên). `b3` dùng W2 400, 700 req/s và sức chứa. `b4` dùng W2 400, 700 req/s và sức chứa ở cả bốn cấu hình, W7 và W7r chỉ ở C4x3 (dòng `ONLY=` của ma trận).
+Mức tải theo ma trận: `m0` dùng đúng bảng trên. `b12` dùng W1 50 VU; W2 200, 400 req/s và sức chứa (bậc 100); W3 20 req/s và sức chứa (bắt đầu 10, bậc 20 req/s, để các cấu hình có cache vẫn vừa thời gian của phiên). `b3` dùng W2 400, 700 req/s và sức chứa. `b4` dùng W2 400, 700 req/s và sức chứa ở cả bốn cấu hình, W7 và W7r chỉ ở C4x3 (dòng `ONLY=` của ma trận). `b4r` bỏ mức 700 (sức chứa đã cho thấy vùng quá tải) để có thời gian cho W7r dài hơn.
 
 Tỉ lệ thao tác của W2 (đổi bằng biến `MIX`, JSON):
 
@@ -93,7 +94,7 @@ Quy ước chung (giải thích trong ADR-0001):
 - Mô hình tải mở: mỗi iteration của k6 là đúng một request, nên tốc độ đến chính là request/giây; thời gian chậm không làm giảm tải gửi tới (không bị coordinated omission).
 - Sức chứa: tăng 100 req/s mỗi bậc 30 giây (bỏ 6 giây đầu mỗi bậc); kết quả là bậc cuối cùng còn đạt **p95 ≤ 100 ms, lỗi < 1%, đạt ≥ 95% tốc độ yêu cầu**. Một bậc vượt p95 1 giây hoặc lỗi 5% thì dừng sớm.
 - 3 vCPU cho hệ thống được đo (app, PostgreSQL, Redis, Nginx), 1 vCPU cho k6 và bộ thu số liệu (`taskset`). Báo cáo cảnh báo khi k6 dùng quá 80% CPU của nó.
-- Nhiều instance (`--instances N`, cấu hình C4x*): Nginx nghe ở cổng API như app khi chạy một mình, nên k6 không đổi gì; instance i nghe cổng API + i, cổng quản trị + i. Heap (`JVM_HEAP`) và tổng số kết nối CSDL (`POOL_TOTAL`) chia đều cho các instance. Cấu hình Nginx sinh từ đúng `deploy/nginx/http.conf` và `server.conf` của docker-compose ([ADR-0006](../docs/adr/0006-mo-rong-ngang-san-sang.md)).
+- Nhiều instance (`--instances N`, cấu hình C4x*): Nginx nghe ở cổng API như app khi chạy một mình, nên k6 không đổi gì; instance i nghe cổng API + i, cổng quản trị + i. Tổng số kết nối CSDL (`POOL_TOTAL`) chia đều cho các instance. Heap: `HEAP_<cấu hình>=split` (mặc định) chia đều `JVM_HEAP`, hoặc một kích thước (ví dụ `2g`) cho mỗi instance; phiên `b4` cho thấy 682 MB mỗi instance không đủ (G1 phải Full GC khi có tải). Cấu hình Nginx sinh từ đúng `deploy/nginx/http.conf` và `server.conf` của docker-compose ([ADR-0006](../docs/adr/0006-mo-rong-ngang-san-sang.md)).
 - W2, W3: mỗi VU chỉ ghi vào phân vùng sơ đồ của riêng nó và tự đếm version, nên 409 không phải do tranh chấp; tranh chấp thật để dành cho W4. Có 409 thì hoặc VU nhớ sai version, hoặc server so với một bản cũ trong cache (phiên `b12` ở C3, đã sửa: [kết quả](../docs/pha-2/ket-qua.md)).
 
 Biến môi trường hay dùng (đầy đủ trong `kaggle/env.sh`, `k6/lib/config.js`):
@@ -106,6 +107,8 @@ Biến môi trường hay dùng (đầy đủ trong `kaggle/env.sh`, `k6/lib/con
 | `REPS`, `WARMUP`, `MEASURE` | theo ma trận (b3, b4: 2, 180, 180) | số lần lặp, giây warm-up, giây đo |
 | `WARMUP_RAMP`, `RAMP_FROM` | 0 (b4: 90), 50 | tốc độ cố định: số giây đầu warm-up tăng dần từ `RAMP_FROM` req/s lên mức yêu cầu |
 | `POOL_TOTAL` | 12 | tổng số kết nối CSDL, chia đều cho các instance |
+| `HEAP_<cấu hình>` | theo ma trận (b4r: `C4x3h=2g`, còn lại `split`) | heap mỗi instance: `split` chia đều `JVM_HEAP`, hoặc một kích thước |
+| `ROLL_SETTLE` | 60 (b4: 5) | W7r: số giây chờ sau khi instance vừa khởi động nhận lại traffic, trước instance kế tiếp |
 | `SCALE` | 1.0 | quy mô dữ liệu (1.0 = 2.000 user, 50.000 sơ đồ, ~150.000 phiên bản) |
 | `SUT_CPUS`, `LOADGEN_CPUS` | 3 CPU đầu, CPU thứ 4 | bố trí CPU |
 | `JVM_HEAP` | `2g` | heap cố định (`-Xms` = `-Xmx`) |
@@ -125,7 +128,7 @@ Mỗi lần chạy có một thư mục `<cấu hình>_<kịch bản>_<mô hình
 | `pg_stat_*.csv` | câu SQL tốn thời gian nhất, số transaction, khối đọc (kể cả khối TOAST chứa cột `data`), checkpoint |
 | `flame.html` | flame graph CPU (chỉ lần chạy có `--profile`; với nhiều instance là của instance 1) |
 | `nginx.conf`, `timeline.csv` | chỉ khi có Nginx: cấu hình đã dùng; dòng thời gian từng giây từ log truy cập (request, lỗi, 409, p50/p99, request Nginx gửi lại sang instance khác, request mỗi instance) |
-| `incidents.csv` | chỉ W7, W7r: thời điểm từng sự kiện (kill, bật lại, sẵn sàng; thôi gửi, tắt êm, nhận lại traffic) |
+| `incidents.csv` | chỉ W7, W7r: thời điểm từng sự kiện (kill, bật lại, sẵn sàng; thôi gửi, tắt êm, nhận lại traffic); báo cáo tính từ đó thời gian ổn định lại, thời gian khởi động của từng instance, và vẽ CPU từng instance |
 
 Ở mức phiên còn có `explain-<cấu hình>.txt` (kế hoạch đầy đủ) và `explain-<cấu hình>.tsv` (tóm tắt) khi ma trận có EXPLAIN.
 

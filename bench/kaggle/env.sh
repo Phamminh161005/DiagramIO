@@ -146,9 +146,12 @@ stop_app() {
 }
 
 # ---- Nhiều instance sau Nginx (B4, docs/adr/0006-mo-rong-ngang-san-sang.md). Nginx nhận ở APP_PORT như app khi
-# chạy một mình, nên k6 không đổi gì; instance i nghe APP_PORT+i, cổng quản trị MGMT_PORT+i. Heap (JVM_HEAP) và tổng
-# số kết nối CSDL (POOL_TOTAL) chia đều cho các instance, để so 1, 2, 3 instance trên cùng tài nguyên.
+# chạy một mình, nên k6 không đổi gì; instance i nghe APP_PORT+i, cổng quản trị MGMT_PORT+i. Tổng số kết nối CSDL
+# (POOL_TOTAL) chia đều cho các instance (CSDL dùng chung). Heap: INSTANCE_HEAP=split chia đều JVM_HEAP (ma trận b4),
+# hoặc một kích thước (ví dụ 2g) cho mỗi instance như khi mỗi instance có máy riêng. Phiên b4 cho thấy chia 2 GB cho 3
+# instance (682 MB mỗi instance) làm G1 thất bại khi chép đối tượng và phải Full GC (ADR-0006).
 POOL_TOTAL="${POOL_TOTAL:-12}"
+INSTANCE_HEAP="${INSTANCE_HEAP:-split}"
 NGINX="${NGINX:-nginx}"
 declare -A INSTANCE_PID=()
 
@@ -169,7 +172,11 @@ start_instances() {
   INSTANCES=$1 INSTANCE_JAR=$2 INSTANCE_DB=$3 INSTANCE_LOGDIR=$4
   shift 4
   INSTANCE_ARGS=("$@")
-  INSTANCE_HEAP_MB=$(( $(to_mb "$JVM_HEAP") / INSTANCES ))
+  if [ "$INSTANCE_HEAP" = split ]; then
+    INSTANCE_HEAP_MB=$(( $(to_mb "$JVM_HEAP") / INSTANCES ))
+  else
+    INSTANCE_HEAP_MB=$(to_mb "$INSTANCE_HEAP")
+  fi
   INSTANCE_POOL=$(( POOL_TOTAL / INSTANCES ))
   local i
   for i in $(seq 1 "$INSTANCES"); do

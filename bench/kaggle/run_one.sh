@@ -169,9 +169,14 @@ run_incident() {
     launch_instance 1
     wait_ready 1 180 && incident_event ready 1
   else
-    # Triển khai cuốn chiếu: với từng instance, Nginx thôi gửi tới nó, nó tắt êm, khởi động lại, rồi nhận lại traffic
+    # Triển khai cuốn chiếu: với từng instance, Nginx thôi gửi tới nó, nó tắt êm, khởi động lại, rồi nhận lại traffic.
+    # Giữa hai instance chờ ROLL_SETTLE giây cho JVM vừa khởi động ấm lên (như deploy/rolling-restart.sh); phiên b4
+    # chỉ chờ 5 giây và các lần làm ấm JIT chồng lên nhau (ADR-0006)
     sleep_until $(( t0 + MEASURE / 6 ))
     for i in $(seq 1 "$instances"); do
+      if [ "$i" -gt 1 ]; then
+        sleep "${ROLL_SETTLE:-60}"
+      fi
       incident_event drain "$i"
       reload_lb "$i"
       incident_event stop "$i"
@@ -182,7 +187,6 @@ run_incident() {
       # Ghi trước khi nạp lại: worker mới của Nginx gửi tới instance ngay khi nhận cấu hình, trước khi worker cũ thoát
       incident_event undrain "$i"
       reload_lb 0
-      sleep 5
     done
   fi
 }
@@ -233,7 +237,7 @@ META_STATUS="$status" META_SHA="$(cat "$(dirname "$jar")/git-sha" 2>/dev/null ||
 META_JVM="$JVM_OPTS" META_SUT="$SUT_CPUS" META_LOADGEN="$LOADGEN_CPUS" META_WARMUP="$WARMUP" META_MEASURE="$MEASURE" \
 META_K6_ENV="${k6_env[*]}" META_APP_ARGS="${APP_ARGS:-}" META_MANIFEST="$DATASET_DIR/manifest.json" \
 META_INSTANCES="$instances" META_INCIDENT="$incident" META_HEAP_MB="${INSTANCE_HEAP_MB:-}" \
-META_POOL="${INSTANCE_POOL:-}" \
+META_POOL="${INSTANCE_POOL:-}" META_ROLL_SETTLE="$([ "$incident" = rolling ] && echo "${ROLL_SETTLE:-60}")" \
 "$PYTHON" - "$run_dir/meta.json" << 'EOF'
 import hashlib, json, os, sys
 e = os.environ
@@ -248,6 +252,7 @@ meta = {
     "instances": int(e["META_INSTANCES"]), "incident": e["META_INCIDENT"] or None,
     "heap_mb_per_instance": int(e["META_HEAP_MB"]) if e["META_HEAP_MB"] else None,
     "pool_per_instance": int(e["META_POOL"]) if e["META_POOL"] else None,
+    "roll_settle_s": int(e["META_ROLL_SETTLE"]) if e["META_ROLL_SETTLE"] else None,
     "dataset_manifest_sha256": hashlib.sha256(open(manifest, "rb").read()).hexdigest() if os.path.exists(manifest) else None,
 }
 with open(sys.argv[1], "w") as f:

@@ -630,7 +630,9 @@ Báo cáo kết quả trình bày mọi bài toán theo cùng một khung: kịc
   - [x] Số đo trên Kaggle (ma trận `b3`, [kết quả](pha-2/ket-qua.md) mục 7.3): SQL mỗi request của W2 −20%; phiên đo cũng cho thấy cần warm-up tăng dần ở tốc độ cao (mục 7.4, đã sửa bộ đo)
 - [x] Rà soát và gia cố sau B3: giới hạn body 413, app khởi động khi Redis chết, bộ nhớ cache theo heap, một lượt Redis mỗi lần ghi, CI, image theo lớp ([ADR-0005](adr/0005-ra-soat-gia-co-sau-b3.md))
 - [x] B4: Nginx (cấu hình dùng chung cho compose, Kaggle, test), tắt êm và probe, `docker-compose.scale.yml`, khởi động lại cuốn chiếu, bộ đo nhiều instance, W7 và W7r ([ADR-0006](adr/0006-mo-rong-ngang-san-sang.md), tag `v2.4-b4`)
-  - [ ] Số đo trên Kaggle (ma trận `b4`): 1-2-3 instance, W7
+  - [x] Số đo trên Kaggle (ma trận `b4`, [kết quả](pha-2/ket-qua.md) mục 8): một instance chết chỉ mất 1 request, ổn định lại sau 1 giây (QA-A1 đạt); sức chứa giảm khi thêm instance trên một máy (QA-S1 không đạt, giải thích được)
+  - [x] Sửa ba chỗ phiên `b4` tìm ra: body của Nginx trong bộ nhớ (PUT chậm 40 ms), chờ JVM ấm khi khởi động lại cuốn chiếu, heap riêng cho mỗi instance (tag `v2.4.1`)
+  - [ ] Đo lại (ma trận `b4r`)
 - [ ] B5: rate limit, bulkhead BCrypt, phát hiện refresh token bị dùng lại, W5
 - [ ] `ArchitectureTest` mở rộng; `AGENTS.md` cập nhật quy tắc pha 2
 

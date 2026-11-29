@@ -1,0 +1,7 @@
+relname,heap_blks_read,heap_blks_hit,idx_blks_read,idx_blks_hit,toast_blks_read,toast_blks_hit,tidx_blks_read,tidx_blks_hit
+diagram_shares,4,19770,0,62173,,,,
+diagram_versions,5,174616,0,179957,14,70532,0,76084
+diagrams,5,24926789,3,4137741,17,400982,0,231656
+flyway_schema_history,0,0,0,0,0,0,0,0
+refresh_tokens,0,417,0,738,,,,
+users,1,32641,0,22064,0,0,0,0

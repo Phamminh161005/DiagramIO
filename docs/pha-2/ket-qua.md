@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 chờ phiên `b4` |
-| Phiên đo | [`20261126-144513-b12`](../../bench/results/20261126-144513-b12/report.md), Kaggle CPU, 26-27/11/2026; [`20261127-152353-b3`](../../bench/results/20261127-152353-b3/report.md), Kaggle CPU, 27/11/2026 |
+| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 đã đo (phiên `b4`, mục 8); ba sửa đổi rút ra từ phiên đó chờ đo lại (ma trận `b4r`) |
+| Phiên đo | [`20261126-144513-b12`](../../bench/results/20261126-144513-b12/report.md), Kaggle CPU, 26-27/11/2026; [`20261127-152353-b3`](../../bench/results/20261127-152353-b3/report.md), Kaggle CPU, 27/11/2026; [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md), Kaggle CPU, 28/11/2026 |
 | Phương pháp | [ADR-0001](../adr/0001-phuong-phap-do.md); cách chạy lại: [bench/README.md](../../bench/README.md) |
-| Quyết định liên quan | [ADR-0002](../adr/0002-toi-uu-truy-cap-du-lieu.md) (B1), [ADR-0003](../adr/0003-cache-hai-tang-etag.md) (B2), [ADR-0004](../adr/0004-cache-token-chia-se.md) (B3) |
+| Quyết định liên quan | [ADR-0002](../adr/0002-toi-uu-truy-cap-du-lieu.md) (B1), [ADR-0003](../adr/0003-cache-hai-tang-etag.md) (B2), [ADR-0004](../adr/0004-cache-token-chia-se.md) (B3), [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md) (B4) |
 | Mốc so sánh | [Đánh giá hiện trạng](danh-gia-hien-trang.md) (C0, phiên M0) |
 
 ## 1. Tóm tắt
@@ -16,6 +16,13 @@
 - **Phiên đo phát hiện hai lỗi thật của B2 và hai thiếu sót của bộ đo, đều đã sửa** (mục 6). Lỗi B2 là 6 lần 409 sai ở C3, do cache trả bản cũ sau các lần Redis hết thời gian chờ. Thiếu sót của bộ đo là warm-up 60 giây chưa đủ, và lần "mở lại" hầu như không gửi ETag hợp lệ. Vì vậy số của C3 (và một phần của C2) ở phiên này bị ảnh hưởng; phiên `b3` đo lại C2, C3 bằng mã đã sửa.
 - **Bản sửa của B2 đứng vững khi đo lại (phiên `b3`, mục 7.2).** Không có lần 409 nào trong cả 28 lần chạy. Trong đó 10 lần chạy có Redis mà mỗi lần vẫn có 71-268 lệnh Redis hết thời gian chờ lúc warm-up (phiên `b12`: 6 lần 409 sai trong hoàn cảnh đó). 304 tăng từ 0,3% lên 2,5-3,0% số request. Hai tầng trên một instance vẫn tốn hơn C2 khoảng 15% CPU app.
 - **B3 (cache token) bỏ được việc của CSDL, không đổi được độ trễ hay sức chứa trên máy này** (mục 7.3). Số câu SQL mỗi request giảm 19-20%, số transaction giảm 21-22%, tỉ lệ trúng cache token 80%. Một instance: p50 của request qua link giảm từ 2,0 xuống 1,1 ms ở lần lặp không bị nhiễu. Hai tầng: một lượt Redis thay một câu SQL, p50 giữ 2,1 ms. Sức chứa của bốn cấu hình là 700-750 req/s, chênh nhau không quá một bậc. Hai lần chạy có cache token trùng lúc máy ảo bị chiếm CPU (steal tới 10,6%), nên chênh lệch CPU app (−7% đến +9% tùy lát cắt) không tách được khỏi nhiễu.
+- **B4 (nhiều instance sau Nginx): sẵn sàng đạt, mở rộng trên một máy thì không, đúng như kế hoạch dự báo** (mục 8). Một instance chết đột ngột (`kill -9`, 400 req/s) chỉ làm mất đúng request POST đang chạy trên nó (0,002% số request trong cửa sổ sự cố), và 1 giây sau hệ thống phục vụ bình thường. Khởi động lại cuốn chiếu không mất request nào. Nhưng 3 instance chia nhau 3 CPU và 2 GB heap thì sức chứa giảm từ 800 xuống 600-700 req/s.
+- **Phiên `b4` tìm ra ba chỗ phải sửa, đều đã sửa** (mục 8.4):
+  - PUT qua Nginx chậm thêm 40 ms khi body trên 16 KB: body ra file tạm, gặp Nagle cộng delayed ACK. Đây là lỗi cấu hình.
+  - Khởi động lại cuốn chiếu không chờ JVM ấm, nên p99 lên tới 12 giây.
+  - Heap chia nhỏ (682 MB mỗi instance) làm G1 hụt chỗ và phải Full GC.
+
+  Ma trận `b4r` đo lại.
 
 ## 2. Phiên đo
 
@@ -275,7 +282,78 @@ Các lần đo sức chứa tăng tải từ 100 req/s theo bậc. Ở đó, c�
 
 Sửa bộ đo: chế độ tốc độ cố định có thêm `WARMUP_RAMP`, tăng tuyến tính từ 50 req/s lên mức yêu cầu trong những giây đầu warm-up rồi giữ nguyên tới hết pha đo ([ADR-0001](../adr/0001-phuong-phap-do.md)). Ma trận `b4` dùng 90 giây tăng dần trong 180 giây warm-up. `m0`, `b12`, `b3` giữ cách cũ (`WARMUP_RAMP=0`) để chạy lại vẫn so được.
 
-## 8. Giới hạn
+## 8. B4: nhiều instance sau Nginx (phiên `b4`)
+
+### 8.1 Phiên đo
+
+- Phiên [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md), 28/11/2026, 05:07 tới 08:49 UTC (3,7 giờ). Máy như mục 2; Nginx 1.30.8 (nginx.org) chạy trên 3 CPU của hệ thống được đo, cùng app, PostgreSQL và Redis.
+- Một jar (`v2.4-b4`, commit `3cc4ee2`), mọi cấu hình là `two-level` và có cache token. Tổng số kết nối CSDL giữ 12 và tổng heap giữ 2 GB, chia đều cho các instance:
+
+| Cấu hình | Instance | Heap mỗi instance | Pool mỗi instance |
+|---|---|---|---|
+| C3 | 1, nghe thẳng cổng API | 2 GB | 12 |
+| C4x1 | 1, sau Nginx | 2 GB | 12 |
+| C4x2 | 2, sau Nginx | 1 GB | 6 |
+| C4x3 | 3, sau Nginx | 682 MB | 4 |
+
+- W2 ở 400 và 700 req/s (tốc độ tăng dần trong 90 giây đầu warm-up, mục 7.4), sức chứa; W7 và W7r ở C4x3. Mỗi phép đo 2 lần, 28 lần chạy.
+- Báo cáo được sinh lại bằng `report.py` mới. Mọi con số giữ nguyên; phần sự cố đổi cách tính hồi phục (mục 8.3), thêm thời gian khởi động từng instance và biểu đồ CPU từng instance.
+
+### 8.2 Mở rộng trên một máy (QA-S1)
+
+| Cấu hình | Sức chứa (req/s, 2 lần lặp) | p95 / p99 ở 400 req/s (ms) | CPU app / Nginx / PostgreSQL ở 400 req/s | GC (ms/giây) | Trúng L1 / L2 | Heap dùng tối đa |
+|---|---|---|---|---|---|---|
+| C3 | 800, 800 | 11,9 / 41,2 | 0,58 / – / 0,39 | 2,3 | 86% / 26% | 1,7 / 2 GB |
+| C4x1 | 800, 700 | 15,7 / 53,9 | 0,58 / 0,10 / 0,40 | 2,6 | 85% / 27% | 1,8 / 2 GB |
+| C4x2 | 700, 300 | 15,9 / 53,6 | 0,80 / 0,10 / 0,37 | 5,7 | 77% / 55% | 1,0 / 1,0 GB (đầy) |
+| C4x3 | 600, 700 | 22,4 / 79,5 | 0,98 / 0,11 / 0,38 | 12,9 | 70% / 65% | 0,68 / 0,68 GB (đầy) |
+
+- **Nginx** (C3 → C4x1) tốn 0,10 nhân ở 400 req/s, bằng 17% CPU của app. Phía app, mọi endpoint giữ nguyên thời gian xử lý, trừ PUT: 9,1 → 16,1 ms, vì app đứng chờ body (mục 8.4). Chính lỗi này đẩy p99 lên 54 ms.
+- **Thêm instance trên cùng 3 CPU làm mọi thứ đắt hơn.** Cùng 400 req/s, CPU app tăng 38% (2 instance) và 69% (3 instance). Mỗi JVM có JIT, GC, luồng riêng. Mỗi L1 chỉ còn một phần heap mà vẫn phải giữ cùng tập sơ đồ nóng, nên trúng ít hơn (86% → 70%). L2 bù một phần (trúng 26% → 65% số lần trượt L1), nên số câu SQL mỗi request không đổi (0,64-0,65).
+- **Heap chia nhỏ là phần tệ nhất.** Ở 1 GB và 682 MB, heap đầy, GC tăng 2,4-5,5 lần, G1 thất bại khi chép đối tượng và phải Full GC. Một lần đo sức chứa C4x2 hỏng ngay bậc 400 req/s: pause 0,2-0,65 giây làm lệnh Redis hết thời gian chờ, và Nginx không kết nối được tới instance trong 1 giây nên tạm bỏ nó (cảnh báo "upstream timed out while connecting").
+- **700 req/s đo được nhờ warm-up tăng dần** (phiên `b3` sụp cả 8 lần): C3 p95 117 ms, C4x1 137 ms, C4x2 271 ms. C4x3 quá tải (605 req/s, p95 5 giây, GC 365 ms mỗi giây, 600/600 luồng Tomcat bận).
+- **Đánh giá QA-S1** ("throughput không giảm; giải thích được trần CPU"): **không đạt trên một máy, và giải thích được.** Trần là 3 CPU của máy. Kế hoạch đã nói trước điều này: thêm instance không tạo thêm CPU, chỉ thêm chi phí. Tầng dùng chung còn rất xa giới hạn: ở 400 req/s, PostgreSQL dùng 0,37-0,42 nhân, Redis 0,04-0,05. Khi mỗi instance chạy trên máy riêng, giới hạn chuyển sang PostgreSQL. Phép đo này không chứng minh được con số đó, vì không có máy thứ hai.
+
+### 8.3 Sẵn sàng (QA-A1): W7 và W7r
+
+C4x3, 400 req/s, số liệu phía Nginx từng giây. Giây xấu: có lỗi 5xx, hoặc p99 của giây đó vượt cả 100 ms lẫn 2 lần p99 trước sự cố. Ổn định lại: tới đầu đoạn 10 giây liền không có giây xấu nào.
+
+| Lần chạy | Request lỗi | Gửi lại | Ổn định lại | Khởi động dưới tải (s) | p99 lớn nhất |
+|---|---|---|---|---|---|
+| W7, lần 1 | 1 (POST đang chạy khi bị kill) | 33 | sau 1 giây | 35 | 817 ms (lúc bật lại) |
+| W7, lần 2 | 1 (POST) | 30 | sau 1 giây | 31 | 392 ms (lúc nhận lại traffic) |
+| W7r, lần 1 | 0; 18 request k6 hết 60 giây chờ | 0 | chưa, trong pha đo | 31, 69, 125 | 12,6 giây |
+| W7r, lần 2 | 0 | 0 | chưa, trong pha đo | 37, 60, 87 | 1,4 giây |
+
+- **W7 đạt QA-A1** (lỗi < 1%, hồi phục < 10 giây). Instance chết thì Nginx chuyển các request kế tiếp sang hai instance còn lại (lỗi kết nối, gửi lại). Chỉ request POST đang chạy trên instance đó bị mất. Hai instance còn lại gánh 200 req/s mỗi instance mà không vượt ngưỡng, trừ vài giây lẻ do GC; những giây lẻ như vậy cũng có ở C4x3 khi không có sự cố. Báo cáo gốc của phiên tính "hồi phục 46 giây" (tới giây xấu cuối cùng trước khi bật lại) chính vì những giây lẻ đó, nên `report.py` đổi sang cách tính trên.
+- **Bật lại instance cũng có giá.** JVM khởi động dưới tải mất 31-35 giây và lấy CPU của hai instance đang phục vụ (p99 817 ms ở lần 1). Khi nó nhận lại traffic, p99 lên 392-521 ms trong 1-2 giây, vì JIT còn nguội.
+- **W7r không mất request nào, nhưng độ trễ hỏng nặng.** Biểu đồ CPU từng instance cho thấy nguyên nhân. JVM vừa khởi động dùng 1-1,5 nhân trong 1-2 phút (lúc ổn định khoảng 0,35 nhân). Bộ đo chỉ chờ 5 giây rồi tắt instance kế tiếp, nên ba lần làm ấm chồng lên nhau: 3 CPU bận 100% suốt 210 giây. Instance thứ ba chỉ được 0,15-0,35 nhân, khởi động mất 125 giây, và request xếp hàng tới 12,6 giây.
+
+![W7, lần 1](../../bench/results/20261128-050730-b4/charts/incident_C4x3_w7_fixed400_r1.png)
+![W7r, lần 1](../../bench/results/20261128-050730-b4/charts/incident_C4x3_w7r_fixed400_r1.png)
+
+### 8.4 Ba chỗ phải sửa và cách đã sửa
+
+1. **PUT qua Nginx chậm thêm 40 ms** (lỗi cấu hình của B4).
+   - Bằng chứng: phân bố thời gian của PUT qua Nginx có hai đỉnh. Phần lớn dưới 10 ms, còn 17-20% rơi đúng vào 40-59 ms. Nginx ghi cảnh báo "a client request body is buffered to a temporary file" 1.926 lần trong một lần chạy C4x1: đó là các PUT có body trên 16 KB (sơ đồ 50 KB chiếm 18% bộ dữ liệu).
+   - Cơ chế: body ra file tạm thì tới app bằng một lần ghi thứ hai, sau header. Nginx chỉ bật `TCP_NODELAY` cho kết nối tới app khi không đệm body, nên lần ghi đó chờ app ACK phần đầu (Nagle). App lại hoãn ACK tới 40 ms vì còn chờ body (delayed ACK).
+   - Sửa: `client_body_buffer_size 4m` trong `deploy/nginx/server.conf` (dùng chung cho compose, Kaggle, test). Mọi body app nhận được nằm trong bộ nhớ và đi cùng header trong một lần ghi.
+   - Kiểm chứng: thử A/B trong container Ubuntu 24.04 (Nginx 1.30.8, 150 req/s, cùng dữ liệu, chạy nối tiếp). Với bộ đệm 16 KB: 220 cảnh báo file tạm, 19% số PUT từ 40 ms trở lên, p95 của PUT 87,8 ms, p99 chung 69,5 ms. Với 4 MB: không cảnh báo nào, p95 của PUT 11,0 ms, p99 chung 12,4 ms, ngang app nghe thẳng ở cùng lượt thử (24,2 và 20,8 ms). Số trên máy dev chỉ để kiểm chứng; số trên Kaggle là việc của `b4r`. `NginxFailoverE2eTest` kiểm tra một PUT 1 MB không bị ghi ra file tạm (bỏ dòng cấu hình thì test đỏ).
+2. **Khởi động lại cuốn chiếu phải chờ JVM ấm.** `deploy/rolling-restart.sh` chờ `SETTLE_SECONDS` (mặc định 60) sau khi một bản sao sẵn sàng rồi mới tắt bản sao kế tiếp; W7r trong bộ đo chờ `ROLL_SETTLE` (60) như vậy. Với 3 instance, một lượt mất khoảng 4-5 phút thay vì 2,5 phút. Đổi lại, mỗi lúc chỉ có một JVM làm ấm.
+3. **Mỗi instance cần heap riêng đủ lớn.** `docker-compose.scale.yml` đặt mặc định 2 GB RAM mỗi bản sao (heap 1,5 GB), thay cho 1 GB. Bộ đo có `HEAP_<cấu hình>`: `split` chia đều như `b4`, hoặc một kích thước cho mỗi instance. Cache trong JVM có thể chiếm tới 35% một heap nhỏ (25% cho sơ đồ, 10% cho phiên bản), còn sơ đồ 0,5-1,5 MB là đối tượng "humongous" của G1, nên heap dưới 1 GB không đủ khi có tải.
+
+Báo cáo của bộ đo cũng được sửa. "Ổn định lại" thay cho "hồi phục tới giây xấu cuối cùng"; có thêm thời gian khởi động từng instance và hàng CPU từng instance trong biểu đồ sự cố.
+
+### 8.5 Đo lại (ma trận `b4r`)
+
+Tag `v2.4.1`. Bốn cấu hình:
+- C3 và C4x1 như `b4`, để thấy p99 sau Nginx trở về gần mức của app nghe thẳng;
+- C4x3 với heap chia đều như `b4`;
+- C4x3h, 3 instance, mỗi instance 2 GB như khi mỗi instance có máy riêng.
+
+Hai cấu hình 3 instance tách được phần do chia heap khỏi phần do chia CPU. W2 400 req/s và sức chứa; W7 ở C4x3h; W7r chờ 60 giây ở C4x3 và C4x3h. Khoảng 3,5-4 giờ.
+
+## 9. Giới hạn
 
 - Hai lần lặp cho mỗi phép đo (khoảng min-max chỉ có hai điểm); chọn để vừa một phiên Kaggle 12 giờ.
 - Số của C3, và một phần của C2, ở phiên `b12` chịu ảnh hưởng của lỗi ở mục 6.1 và warm-up ngắn ở mục 6.2. Mục 7.2 có số đo lại.
@@ -283,7 +361,8 @@ Sửa bộ đo: chế độ tốc độ cố định có thêm `WARMUP_RAMP`, t�
 - SLO p95 ≤ 100 ms không hợp với W3 (PUT 1 MB đã gần 150 ms). Báo cáo dùng thêm "phục vụ kịp tới" cho W3.
 - Máy ảo Kaggle có thể bị chiếm CPU giữa phiên (steal tới 10,6% trong phiên `b3`). Kiểm tra tính hợp lệ chỉ cảnh báo khi steal trung bình cả pha đo vượt 5%, nên những đợt ngắn vẫn lọt qua. Khi một chênh lệch nhỏ (dưới 10%) quan trọng, cần xem CPU k6 cho mỗi request như một tiến trình đối chứng (mục 7.3).
 
-## 9. Việc tiếp theo
+## 10. Việc tiếp theo
 
-1. B4: phiên `b4` ở tag `v2.4-b4`. C3 (một app) so với 1, 2, 3 instance sau Nginx; W2 400, 700 req/s (warm-up tăng dần), sức chứa; W7 (một instance chết đột ngột) và W7r (khởi động lại cuốn chiếu) ở 3 instance ([ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md)).
-2. Tùy chọn: ma trận `tune` (pool Hikari 20, virtual threads). Phiên `b3` cho thấy pool 10 thừa ở 400 req/s: trung bình 0,7-1,0 kết nối đang dùng, không request nào phải chờ. Vì vậy B4 dùng tổng 12 kết nối chia đều cho các instance (12, 6, 4).
+1. B4: phiên `b4r` ở tag `v2.4.1` (mục 8.5), rồi ghi kết quả vào mục 8 và [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md).
+2. B5: rate limiting, bulkhead cho đăng nhập, phát hiện refresh token bị dùng lại, W5.
+3. Tùy chọn: ma trận `tune` (pool Hikari 20, virtual threads). Phiên `b3` cho thấy pool 10 thừa ở 400 req/s: trung bình 0,7-1,0 kết nối đang dùng, không request nào phải chờ. Vì vậy B4 dùng tổng 12 kết nối chia đều cho các instance (12, 6, 4).

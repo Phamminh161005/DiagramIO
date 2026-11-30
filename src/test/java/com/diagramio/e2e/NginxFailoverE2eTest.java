@@ -44,9 +44,9 @@ import org.testcontainers.utility.MountableFile;
 /**
  * Nginx thật (cùng {@code deploy/nginx/http.conf}, {@code server.conf} mà docker-compose.scale.yml và bộ đo dùng)
  * đứng trước hai instance thật của app, cache {@code two-level} (B4, ADR-0006). Kiểm tra những gì chỉ đúng khi có
- * proxy: địa chỉ bên ngoài trong response, lỗi của Nginx theo khung JSON của API, và tắt êm một instance giữa lúc có
- * tải mà không mất request nào: GET, PUT đi kết nối giữ sẵn và được gửi lại nếu instance đóng kết nối; POST đi kết nối
- * mới và bị instance đang tắt từ chối ngay ở bước kết nối.
+ * proxy: địa chỉ bên ngoài trong response, body lớn không bị ghi ra file tạm, lỗi của Nginx theo khung JSON của API,
+ * và tắt êm một instance giữa lúc có tải mà không mất request nào: GET, PUT đi kết nối giữ sẵn và được gửi lại nếu
+ * instance đóng kết nối; POST đi kết nối mới và bị instance đang tắt từ chối ngay ở bước kết nối.
  *
  * <p>Nginx gọi app qua cổng của máy chạy test, kết nối TCP thẳng (instance đã tắt thì kết nối bị từ chối như trong
  * triển khai thật), bằng một tên riêng trỏ tới gateway IPv4 của Docker: {@code host.docker.internal} của Docker Desktop
@@ -119,6 +119,7 @@ class NginxFailoverE2eTest {
                 + "server %s:%d max_fails=1 fail_timeout=5s;\n".formatted(appAddress, portB);
         return """
                 worker_processes 1;
+                error_log /dev/stderr warn;
                 events { worker_connections 1024; }
                 http {
                     include /etc/nginx/diagramio/http.conf;
@@ -159,8 +160,26 @@ class NginxFailoverE2eTest {
         assertThat(JSON.readTree(share.body()).path("shareUrl").asText()).startsWith(base + "/");
     }
 
+    /**
+     * Body app nhận được (tới 4 MB) phải nằm trong bộ nhớ của Nginx. Body ghi ra file tạm được gửi cho app bằng một lần
+     * ghi riêng sau phần header, và lần ghi đó chờ thêm 40 ms (Nagle gặp delayed ACK của app): phiên b4 đo được 17-20%
+     * số PUT chậm thêm đúng 40 ms (ADR-0006). Nginx ghi một cảnh báo mỗi khi dùng file tạm cho body.
+     */
     @Test
     @Order(2)
+    void requestBodiesTheAppAcceptsStayInNginxMemory() throws Exception {
+        String token = login();
+        String id = createDiagram(token);
+
+        HttpResponse<String> res = send("PUT", "/diagrams/" + id, token, bigUpdate(1024 * 1024));
+
+        assertThat(res.statusCode()).as(res.body()).isEqualTo(200);
+        assertThat(nginx.getLogs().lines().filter(line -> line.contains("/diagrams/" + id)))
+                .noneMatch(line -> line.contains("buffered to a temporary file"));
+    }
+
+    @Test
+    @Order(3)
     void oversizedBodiesGetJsonErrorsFromTheAppOrFromNginx() throws Exception {
         String token = login();
         String id = createDiagram(token);
@@ -187,7 +206,7 @@ class NginxFailoverE2eTest {
      * reset khi cổng đóng, sau khi Nginx đã gửi request (đo được khoảng một lần trong vài lần tắt, ADR-0006).
      */
     @Test
-    @Order(3)
+    @Order(4)
     void drainingAnInstanceInNginxThenStoppingItUnderLoadLosesNoRequest() throws Exception {
         AtomicBoolean running = new AtomicBoolean(true);
         Map<String, AtomicInteger> outcomes = new ConcurrentHashMap<>();
@@ -228,7 +247,7 @@ class NginxFailoverE2eTest {
     }
 
     @Test
-    @Order(4)
+    @Order(5)
     void withNoInstanceLeftNginxAnswersWithTheJsonErrorOfTheApi() throws Exception {
         String token = login();
         b.close();

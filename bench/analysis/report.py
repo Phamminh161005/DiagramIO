@@ -587,12 +587,14 @@ def chart_cpu(plt, out: Path, workload: str, groups: dict, configs: list[str]) -
 # ----------------------------------------------------------------------------- sự cố (W7, B4)
 
 INCIDENT_TAIL_S = 10   # cửa sổ sự cố kéo dài thêm 10 giây sau sự kiện cuối (instance vừa nhận lại traffic)
+STABLE_RUN_S = 10      # "ổn định lại": 10 giây liền không giây xấu nào
 EVENT_NAMES = {"kill": "kill -9", "start": "bật lại", "ready": "sẵn sàng", "drain": "Nginx thôi gửi",
                "stop": "tắt êm", "undrain": "nhận lại traffic"}
 
 
 def incident_metrics(run_dir: Path, window) -> dict | None:
-    """Số liệu từng giây phía Nginx (timeline.csv) quanh các sự kiện của incidents.csv, chỉ trong pha đo."""
+    """Số liệu từng giây phía Nginx (timeline.csv) quanh các sự kiện của incidents.csv, chỉ trong pha đo, cùng CPU
+    từng instance (procstat.csv, nhóm app_<cổng>)."""
     timeline = [{k: num(v) for k, v in r.items()} for r in read_csv(run_dir / "timeline.csv")]
     events = [(num(r["ts"]), r["event"], r["instance"]) for r in read_csv(run_dir / "incidents.csv")]
     if not timeline or not events or window is None:
@@ -606,21 +608,36 @@ def incident_metrics(run_dir: Path, window) -> dict | None:
     baseline = statistics.median([r["p99_ms"] for r in before]) if before else None
     # Một giây "xấu": Nginx trả lỗi 5xx, hoặc p99 của giây đó vượt cả SLO lẫn 2 lần p99 bình thường
     threshold = max(100.0, 2 * baseline) if baseline else 100.0
-    bad = [r for r in during if r["r5xx"] > 0 or r["p99_ms"] > threshold]
+    by_second = {int(r["ts"]): r for r in seconds}
+    is_bad = lambda r: r["r5xx"] > 0 or r["p99_ms"] > threshold   # noqa: E731
+    bad = [r for r in during if is_bad(r)]
+
+    def settled_after(ts: float) -> float | None:
+        """Giây từ ts tới đầu đoạn STABLE_RUN_S giây liền đều tốt (có số liệu và không xấu)."""
+        for s in range(int(ts), int(w1) - STABLE_RUN_S + 1):
+            if all(x in by_second and not is_bad(by_second[x]) for x in range(s, s + STABLE_RUN_S)):
+                return max(0.0, s - ts)
+        return None
+
     kill = next((ts for ts, event, _ in events if event == "kill"), None)
-    restart = next((ts for ts, event, _ in events if event == "start"), None)
-    recovery = None
-    if kill is not None:
-        # Từ lúc kill tới hết giây xấu cuối cùng trước khi instance được bật lại
-        down = [r for r in bad if kill - 1 < r["ts"] < (restart or w1)]
-        recovery = max(0.0, down[-1]["ts"] + 1 - kill) if down else 0.0
+    undrains = [ts for ts, event, _ in events if event == "undrain"]
+    starts = {i: ts for ts, event, i in events if event == "start"}
+    startups = [(i, ts - starts[i]) for ts, event, i in events if event == "ready" and i in starts]
+    # kill: hồi phục tính từ lúc instance chết; cuốn chiếu: từ lúc instance cuối nhận lại traffic
+    settle_from = kill if kill is not None else (undrains[-1] if undrains else None)
     total = lambda rows, key: sum(r.get(key, 0) for r in rows)   # noqa: E731
+    cpu = defaultdict(list)
+    for r in read_csv(run_dir / "procstat.csv"):
+        if r["metric"] == "cpu_cores" and r["key"].startswith("app_") and w0 <= num(r["ts"]) < w1:
+            cpu[r["key"].removeprefix("app_")].append((num(r["ts"]) - w0, num(r["value"])))
     return {
         "events": events, "seconds": seconds, "w0": w0, "baseline_p99": baseline, "threshold": threshold,
         "requests": total(seconds, "requests"), "r5xx": total(seconds, "r5xx"),
         "post_5xx": total(seconds, "post_5xx"), "r409": total(seconds, "r409"), "retried": total(seconds, "retried"),
         "window_requests": total(during, "requests"), "window_5xx": total(during, "r5xx"),
-        "window_s": (last + INCIDENT_TAIL_S) - first, "bad_seconds": len(bad), "recovery_s": recovery,
+        "window_s": (last + INCIDENT_TAIL_S) - first, "bad_seconds": len(bad),
+        "settled_s": settled_after(settle_from) if settle_from is not None else None,
+        "startups": startups, "cpu": dict(cpu),
         "p99_before": baseline,
         "p99_during_max": max((r["p99_ms"] for r in during), default=None),
         "p99_after": statistics.median([r["p99_ms"] for r in after]) if after else None,
@@ -630,25 +647,46 @@ def incident_metrics(run_dir: Path, window) -> dict | None:
 def chart_incident(plt, out: Path, name: str, inc: dict, slo: float) -> str:
     seconds, w0 = inc["seconds"], inc["w0"]
     xs = [r["ts"] + 0.5 - w0 for r in seconds]   # giữa giây của mỗi dòng (request kết thúc trong giây đó)
-    ports = sorted({k for r in seconds for k in r if k.startswith("served_")})
-    fig, (top, bottom) = plt.subplots(2, 1, figsize=(8.5, 5.6), sharex=True, gridspec_kw={"height_ratios": [1, 1.2]})
+    ports = sorted({k.removeprefix("served_") for r in seconds for k in r if k.startswith("served_")}
+                   | set(inc["cpu"]))
+    color = {port: SERIES[(k + 1) % len(SERIES)] for k, port in enumerate(ports)}
+    fig, (top, mid, bottom) = plt.subplots(3, 1, figsize=(8.5, 7.6), sharex=True,
+                                           gridspec_kw={"height_ratios": [1, 1.1, 0.9]})
     top.plot(xs, [r["p99_ms"] for r in seconds], color=SERIES[0], linewidth=1.5, label="p99 từng giây")
     top.axhline(slo, color=INK_2, linewidth=1)
     top.annotate(f"SLO {slo:.0f} ms", xy=(0.01, slo), xycoords=("axes fraction", "data"), xytext=(0, 4),
                  textcoords="offset points", color=INK_2, fontsize=9)
     top.set_ylabel("p99 (ms, phía Nginx)")
     top.set_ylim(bottom=0)
-    for k, port in enumerate(ports):
-        bottom.plot(xs, [r.get(port, 0) for r in seconds], color=SERIES[(k + 1) % len(SERIES)], linewidth=1.5,
-                    label=f"instance cổng {port.removeprefix('served_')}")
+    for port in ports:
+        mid.plot(xs, [r.get(f"served_{port}", 0) for r in seconds], color=color[port], linewidth=1.5,
+                 label=f"instance cổng {port}")
     # Request Nginx phải gửi sang instance khác (instance đầu lỗi kết nối) và lỗi 5xx client nhận, dạng cột
     retried = [(x, r["retried"]) for x, r in zip(xs, seconds) if r.get("retried")]
     if retried:
-        bottom.bar([x for x, _ in retried], [v for _, v in retried], width=1.0, color=SERIES[3], label="Nginx gửi lại")
+        mid.bar([x for x, _ in retried], [v for _, v in retried], width=1.0, color=SERIES[3], label="Nginx gửi lại")
     errors = [(x, r["r5xx"]) for x, r in zip(xs, seconds) if r["r5xx"]]
     if errors:
-        bottom.bar([x for x, _ in errors], [e for _, e in errors], width=1.0, color=SERIES[7], label="lỗi 5xx")
-    bottom.set_ylabel("request/giây")
+        mid.bar([x for x, _ in errors], [e for _, e in errors], width=1.0, color=SERIES[7], label="lỗi 5xx")
+    mid.set_ylabel("request/giây")
+    mid.set_ylim(bottom=0)
+    mid.legend(loc="lower left", fontsize=8, ncol=4)
+    # CPU từng instance: JVM vừa khởi động dùng nhiều CPU (biên dịch JIT) và tranh CPU với instance đang phục vụ
+    for port in ports:
+        points = sorted(inc["cpu"].get(port, []))
+        if points:
+            # Không có mẫu (instance đã chết, đang khởi động lại) thì ngắt đường, không nối thẳng qua khoảng trống
+            gaps = sorted(b[0] - a[0] for a, b in zip(points, points[1:]))
+            limit = 3 * gaps[len(gaps) // 2] if gaps else float("inf")
+            xs_cpu, ys_cpu = [points[0][0]], [points[0][1]]
+            for (t0, _), (t1, v1) in zip(points, points[1:]):
+                if t1 - t0 > limit:
+                    xs_cpu.append((t0 + t1) / 2)
+                    ys_cpu.append(float("nan"))
+                xs_cpu.append(t1)
+                ys_cpu.append(v1)
+            bottom.plot(xs_cpu, ys_cpu, color=color[port], linewidth=1.5)
+    bottom.set_ylabel("CPU (nhân)")
     bottom.set_xlabel("giây kể từ đầu pha đo")
     bottom.set_ylim(bottom=0)
     drains = {i: ts for ts, event, i in inc["events"] if event == "drain"}
@@ -656,21 +694,22 @@ def chart_incident(plt, out: Path, name: str, inc: dict, slo: float) -> str:
         # Khởi động lại cuốn chiếu: các sự kiện của một instance cách nhau vài giây, nên tô cả khoảng instance đó nằm
         # ngoài Nginx (từ lúc thôi gửi tới lúc nhận lại traffic) thay vì vẽ từng vạch
         undrains = {i: ts for ts, event, i in inc["events"] if event == "undrain"}
-        for i, start in drains.items():
+        for k, (i, start) in enumerate(drains.items()):
             end = undrains.get(i, start)
-            for ax in (top, bottom):
+            for ax in (top, mid, bottom):
                 ax.axvspan(start - w0, end - w0, color=GRID, alpha=0.6, linewidth=0)
+            # Nhãn so le hai hàng: khoảng ngắn nằm sát nhau thì nhãn không đè lên nhau
             top.annotate(f"instance {i} ngoài Nginx", xy=(start - w0, 1), xycoords=("data", "axes fraction"),
-                         xytext=(3, -3), textcoords="offset points", va="top", fontsize=8, color=INK_2)
+                         xytext=(3, -3 - 11 * (k % 2)), textcoords="offset points", va="top", fontsize=8,
+                         color=INK_2)
     else:
         for ts, event, instance in inc["events"]:
-            for ax in (top, bottom):
+            for ax in (top, mid, bottom):
                 ax.axvline(ts - w0, color=MUTED, linewidth=1, linestyle="--")
             top.annotate(f"{EVENT_NAMES.get(event, event)} {instance}", xy=(ts - w0, 1),
                          xycoords=("data", "axes fraction"), xytext=(2, -2), textcoords="offset points", rotation=90,
                          va="top", fontsize=8, color=INK_2)
-    top.set_title(f"{name}: độ trễ và phân phối request quanh sự cố", loc="left")
-    bottom.legend(loc="lower left", fontsize=8, ncol=4)
+    top.set_title(f"{name}: độ trễ, phân phối request và CPU quanh sự cố", loc="left")
     file = f"incident_{name}.png"
     fig.tight_layout()
     fig.savefig(out / file, dpi=130)
@@ -682,29 +721,36 @@ def incident_section(session: Path, runs: list[dict], plt, charts_dir: Path) -> 
     lines = ["## Sự cố: một instance chết, khởi động lại cuốn chiếu (W7, B4)", "",
              "Số liệu phía Nginx từng giây (`timeline.csv`, từ log truy cập), chỉ trong pha đo. Cửa sổ sự cố: từ sự "
              f"kiện đầu tới {INCIDENT_TAIL_S} giây sau sự kiện cuối. Giây xấu: Nginx trả 5xx, hoặc p99 của giây đó "
-             "vượt cả SLO 100 ms lẫn 2 lần p99 trước sự cố. Hồi phục: từ lúc `kill -9` tới hết giây xấu cuối cùng "
-             "trước khi instance được bật lại. \"Gửi lại\": request Nginx chuyển sang instance khác khi instance đầu "
-             "lỗi; POST và PATCH chỉ được chuyển khi chưa gửi được (lỗi lúc kết nối), đã gửi thì không bao giờ gửi "
-             "lại. PUT đã ghi xong ở instance chết rồi được gửi lại thì nhận 409 (VU đọc lại version).", "",
-             "| Lần chạy | Sự cố | Request | Lỗi 5xx (POST, PATCH) | 409 | Gửi lại | Lỗi trong cửa sổ sự cố | "
-             "Giây xấu | Hồi phục (s) | p99 trước / lớn nhất trong / sau (ms) | Lỗi phía k6 |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+             "vượt cả SLO 100 ms lẫn 2 lần p99 trước sự cố. Ổn định lại: từ lúc `kill -9` (W7) hoặc lúc instance "
+             f"cuối nhận lại traffic (W7r) tới đầu đoạn {STABLE_RUN_S} giây liền không có giây xấu nào. Khởi động: "
+             "từ lúc bật lại tới lúc readiness báo sẵn sàng, từng instance. \"Gửi lại\": request Nginx chuyển sang "
+             "instance khác khi instance đầu lỗi; POST và PATCH chỉ được chuyển khi chưa gửi được (lỗi lúc kết nối), "
+             "đã gửi thì không bao giờ gửi lại. PUT đã ghi xong ở instance chết rồi được gửi lại thì nhận 409 (VU đọc "
+             "lại version). Không phản hồi: request k6 hết 60 giây chờ.", "",
+             "| Lần chạy | Sự cố | Request | Lỗi 5xx (POST, PATCH) | Không phản hồi | 409 | Gửi lại | "
+             "Lỗi trong cửa sổ sự cố | Giây xấu | Ổn định lại (s) | Khởi động (s) | "
+             "p99 trước / lớn nhất trong / sau (ms) |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     charts = []
     for m in sorted(runs, key=lambda m: (m["config"], m["workload"], m["rep"])):
         run = Run(session / m["run"])
         inc = incident_metrics(run.dir, run.window)
         if inc is None:
-            lines.append(f"| `{m['run']}` | {m['incident']} | thiếu timeline.csv hoặc incidents.csv | | | | | | | | |")
+            lines.append(f"| `{m['run']}` | {m['incident']} | thiếu timeline.csv hoặc incidents.csv |"
+                         " | | | | | | | | |")
             continue
         kind = "kill -9 rồi bật lại" if m["incident"] == "kill" else "khởi động lại cuốn chiếu"
+        if m["incident"] != "kill" and run.meta.get("roll_settle_s") is not None:
+            kind += f", chờ {run.meta['roll_settle_s']} s"
         rate = 100.0 * inc["window_5xx"] / inc["window_requests"] if inc["window_requests"] else 0.0
-        recovery = fmt(inc["recovery_s"], 0) if inc["recovery_s"] is not None else "–"
+        settled = fmt(inc["settled_s"], 0) if inc["settled_s"] is not None else "chưa"
+        startups = ", ".join(f"{s:.0f}" for _, s in inc["startups"]) or "–"
         lines.append(
             f"| `{m['run']}` | {kind} | {inc['requests']:.0f} | {inc['r5xx']:.0f} ({inc['post_5xx']:.0f}) | "
-            f"{inc['r409']:.0f} | {inc['retried']:.0f} | {rate:.2f}% ({inc['window_5xx']:.0f}/{inc['window_requests']:.0f} "
-            f"trong {inc['window_s']:.0f} s) | {inc['bad_seconds']} | {recovery} | "
-            f"{fmt(inc['p99_before'])} / {fmt(inc['p99_during_max'])} / {fmt(inc['p99_after'])} | "
-            f"{100 * m['err']:.2f}% |")
+            f"{m['rnone']:.0f} | {inc['r409']:.0f} | {inc['retried']:.0f} | "
+            f"{rate:.2f}% ({inc['window_5xx']:.0f}/{inc['window_requests']:.0f} trong {inc['window_s']:.0f} s) | "
+            f"{inc['bad_seconds']} | {settled} | {startups} | "
+            f"{fmt(inc['p99_before'])} / {fmt(inc['p99_during_max'])} / {fmt(inc['p99_after'])} |")
         if plt and m["rep"] == min(r["rep"] for r in runs if r["config"] == m["config"] and r["workload"] == m["workload"]):
             charts.append(chart_incident(plt, charts_dir, m["run"], inc, 100.0))
     lines.append("")

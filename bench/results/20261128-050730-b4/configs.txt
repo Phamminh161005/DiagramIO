@@ -1,0 +1,4 @@
+C3 v2.4-b4 3cc4ee29f2342bffe57cd42b0614f4e054f4b158 --diagramio.cache.mode=two-level --spring.datasource.hikari.maximum-pool-size=12
+C4x1 HEAD 3cc4ee29f2342bffe57cd42b0614f4e054f4b158 --diagramio.cache.mode=two-level
+C4x2 HEAD 3cc4ee29f2342bffe57cd42b0614f4e054f4b158 --diagramio.cache.mode=two-level
+C4x3 HEAD 3cc4ee29f2342bffe57cd42b0614f4e054f4b158 --diagramio.cache.mode=two-level

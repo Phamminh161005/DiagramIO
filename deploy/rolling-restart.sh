@@ -2,9 +2,14 @@
 # Khởi động lại lần lượt từng bản sao của app trong docker-compose.scale.yml mà không làm rơi request nào (B4,
 # docs/adr/0006-mo-rong-ngang-san-sang.md). Với mỗi bản sao: Nginx thôi gửi tới nó (đánh dấu "down", nạp lại cấu hình,
 # chờ worker cũ thoát), Docker tắt êm rồi bật lại nó (SIGTERM, request đang chạy được làm xong), chờ readiness, rồi
-# Nginx về lại danh sách mặc định.
+# Nginx về lại danh sách mặc định, rồi chờ SETTLE_SECONDS trước khi sang bản sao kế tiếp.
 #
 #   deploy/rolling-restart.sh
+#   SETTLE_SECONDS=120 deploy/rolling-restart.sh
+#
+# Vì sao phải chờ sau readiness: JVM vừa khởi động còn biên dịch JIT dưới tải thật, dùng 1-1,5 nhân trong 1-2 phút
+# đầu (mỗi instance lúc ổn định chỉ khoảng 0,35 nhân). Phiên b4 khởi động lại bản sao kế tiếp chỉ 5 giây sau readiness:
+# các lần làm ấm chồng lên nhau, 3 CPU bận 100% suốt 3,5 phút, p99 lên tới 12 giây (ADR-0006, mục Kết quả đo).
 #
 # Chỉ khởi động lại các container đang chạy (cùng image, cùng cấu hình): Docker Compose không có cập nhật cuốn chiếu
 # cho image mới (ADR-0006). COMPOSE_FILE, COMPOSE_PROJECT_NAME dùng như với lệnh docker compose.
@@ -18,6 +23,8 @@ export MSYS_NO_PATHCONV=1
 RUNTIME_SERVERS=/etc/nginx/diagramio-runtime/servers.conf
 # Lâu hơn SHUTDOWN_TIMEOUT của app (20 giây): Docker chờ tắt êm xong rồi mới SIGKILL
 STOP_TIMEOUT="${STOP_TIMEOUT:-30}"
+# Thời gian cho JVM vừa khởi động ấm lên trước khi tắt bản sao kế tiếp (giây)
+SETTLE_SECONDS="${SETTLE_SECONDS:-60}"
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 
@@ -65,7 +72,12 @@ default_servers=$(cat deploy/nginx/servers.conf)
 # Dừng giữa chừng (lỗi, Ctrl-C) thì vẫn trả Nginx về danh sách mặc định
 trap 'apply_servers "$default_servers" || true' EXIT
 
-for replica in "${replicas[@]}"; do
+for k in "${!replicas[@]}"; do
+  replica=${replicas[$k]}
+  if [ "$k" -gt 0 ]; then
+    log "chờ ${SETTLE_SECONDS} giây cho bản sao vừa khởi động ấm lên"
+    sleep "$SETTLE_SECONDS"
+  fi
   drained=''
   for other in "${replicas[@]}"; do
     flag=''

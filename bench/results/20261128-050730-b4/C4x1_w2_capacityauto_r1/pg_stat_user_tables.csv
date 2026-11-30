@@ -1,0 +1,7 @@
+relname,seq_scan,seq_tup_read,idx_scan,idx_tup_fetch,n_tup_ins,n_tup_upd,n_tup_hot_upd,n_tup_del,n_live_tup,n_dead_tup,autovacuum_count,autoanalyze_count
+diagram_shares,0,0,10693,10693,4266,0,0,0,24271,0,0,1
+diagram_versions,0,0,34106,183494,10614,0,0,0,10614,0,0,0
+diagrams,0,0,159699,25000753,0,21519,0,0,50000,0,2,3
+flyway_schema_history,0,0,0,0,0,0,0,0,0,0,0,0
+refresh_tokens,0,0,0,0,200,0,0,0,200,0,0,1
+users,0,0,11014,11014,0,0,0,0,0,0,0,0

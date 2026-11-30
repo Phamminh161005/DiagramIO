@@ -191,7 +191,7 @@ Số liệu cho việc đo hiệu năng (Spring Boot Actuator) nằm trên cổn
 | `DIAGRAMIO_HTTP_MAX_REQUEST_SIZE` | Body request lớn nhất (mặc định `4MB`); lớn hơn thì 413, không đọc |
 | `JAVA_TOOL_OPTIONS` | Cờ JVM trong container; image đặt sẵn `-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError` |
 | `SHUTDOWN_TIMEOUT` | Thời gian tối đa để phục vụ nốt request đang chạy khi app nhận SIGTERM (mặc định `20s`) |
-| `APP_POOL_SIZE`, `APP_MEMORY` | Chỉ với `docker-compose.scale.yml`: số kết nối CSDL và RAM của mỗi instance (mặc định 4 và `1g`) |
+| `APP_POOL_SIZE`, `APP_MEMORY` | Chỉ với `docker-compose.scale.yml`: số kết nối CSDL và RAM của mỗi instance (mặc định 4 và `2g`; dưới 1 GB heap thì GC quá tải khi có tải, ADR-0006) |
 
 Chạy nhiều instance sau Nginx (B4, [ADR-0006](docs/adr/0006-mo-rong-ngang-san-sang.md)):
 
@@ -203,7 +203,7 @@ bash deploy/rolling-restart.sh   # khởi động lại lần lượt từng ins
 - Nginx nhận ở `APP_PORT` và chia tải cho các instance (`least_conn`); instance không mở cổng nào ra máy. Nhiều instance thì cache chạy chế độ `two-level` (file override đặt sẵn). Tổng số kết nối CSDL không tăng theo số instance: đặt `APP_POOL_SIZE` bằng tổng chia số instance.
 - Mỗi instance có probe `liveness` và `readiness` (`/actuator/health/liveness`, `/actuator/health/readiness` trên cổng quản trị, chỉ trong container). Healthcheck của Docker dùng readiness, nên Nginx chỉ khởi động khi các instance đã sẵn sàng.
 - Nhận SIGTERM, instance báo không sẵn sàng, thôi nhận kết nối mới, phục vụ nốt request đang chạy (tối đa `SHUTDOWN_TIMEOUT`) rồi mới tắt.
-- `rolling-restart.sh`: với từng instance, Nginx thôi gửi tới nó, chờ request dở xong, Docker tắt êm rồi bật lại, chờ readiness, rồi Nginx gửi lại. Script chỉ khởi động lại container đang chạy; Docker Compose không có cập nhật cuốn chiếu sang image mới (ADR-0006).
+- `rolling-restart.sh`: với từng instance, Nginx thôi gửi tới nó, chờ request dở xong, Docker tắt êm rồi bật lại, chờ readiness, rồi Nginx gửi lại; chờ thêm `SETTLE_SECONDS` (mặc định 60) cho JVM vừa khởi động ấm lên rồi mới sang instance kế tiếp. Script chỉ khởi động lại container đang chạy; Docker Compose không có cập nhật cuốn chiếu sang image mới (ADR-0006).
 - Một instance chết đột ngột: Nginx chuyển GET, PUT, DELETE sang instance khác; POST, PATCH đã gửi tới instance đó thì client nhận 502, không gửi lại để tránh tạo trùng.
 
 Thử nhanh bằng `curl`:
@@ -267,6 +267,7 @@ Các cấu hình so sánh (mỗi cấu hình là một tag, cấu hình bật/t�
 | C2, C3 | `v2.2-b2` | C1 + B2, cache `local` (C2) hoặc `two-level` (C3) | `b12` |
 | C2, C3 và C2b3, C3b3 | `v2.3.2` | Cùng một jar (B3, gia cố sau B3, bản sửa cache sau phiên `b12`), cache token tắt (C2, C3) hoặc bật (C2b3, C3b3) | `b3` |
 | C3, C4x1, C4x2, C4x3 | `v2.4-b4` | B4: một app (C3) so với 1, 2, 3 instance sau Nginx, cùng tổng heap và tổng số kết nối CSDL | `b4` |
+| C3, C4x1, C4x3, C4x3h | `v2.4.1` | B4 sau ba sửa đổi phiên `b4` cho thấy cần; C4x3h: 3 instance, mỗi instance heap 2 GB | `b4r` |
 
 Kết quả B1, B2 (phiên `b12`, Kaggle Intel Xeon 2,20 GHz, khác máy của phiên M0 nên C0 cũng khác; chỉ so trong cùng phiên), chi tiết ở [docs/pha-2/ket-qua.md](docs/pha-2/ket-qua.md):
 
@@ -288,6 +289,15 @@ Kết quả B3 và đo lại C2, C3 (phiên `b3`, [ket-qua.md](docs/pha-2/ket-qu
 - Cache token bớt 19-20% số câu SQL và 21-22% số transaction mỗi request của W2, trúng 80%. Ở một instance, p50 của request qua link giảm từ 2,0 xuống 1,1 ms. Sức chứa không đổi (700-750 req/s ở cả bốn cấu hình, sát giới hạn của k6). Chênh lệch CPU app không tách được khỏi nhiễu của máy ảo trong phiên này.
 - Mức 700 req/s cố định không đo được vì JVM nguội nhận ngay toàn bộ tải; bộ đo đã thêm warm-up tăng dần (`WARMUP_RAMP`).
 
+Kết quả B4 (phiên `b4`, [ket-qua.md](docs/pha-2/ket-qua.md) mục 8):
+
+- Sẵn sàng đạt: một instance chết đột ngột ở 400 req/s chỉ làm mất đúng request POST đang chạy trên nó, 1 giây sau hệ thống phục vụ bình thường; khởi động lại cuốn chiếu không mất request nào.
+- Trên một máy 3 CPU, thêm instance làm sức chứa giảm (800 req/s ở một app, 600-700 ở 3 instance chia nhau CPU và 2 GB heap), đúng như kế hoạch dự báo.
+- Phiên đo tìm ra ba chỗ phải sửa, đã sửa và chờ đo lại (`b4r`):
+  - Nginx ghi body trên 16 KB ra file tạm, làm PUT chậm thêm 40 ms.
+  - Khởi động lại cuốn chiếu không chờ JVM ấm, nên p99 lên tới 12 giây.
+  - Heap chia nhỏ làm G1 phải Full GC.
+
 Số đo pha 1 (Locust trên Kaggle, commit `ca41f27`) được giữ trong [docs/pha-1/kiem-thu-tai-locust.md](docs/pha-1/kiem-thu-tai-locust.md) để tham khảo. Không so trực tiếp với pha 2: Locust, app và CSDL dùng chung CPU, kịch bản 100% ghi trên CSDL gần rỗng. Cùng chuỗi request ở 10 người dùng, Locust chỉ đẩy được 330 req/s còn k6 đẩy được 1.503 req/s, tức là số pha 1 chủ yếu đo giới hạn của công cụ tạo tải.
 
 | Mức tải (pha 1) | Tổng RPS | p95 | p99 | Lỗi |
@@ -307,7 +317,7 @@ Kế hoạch chi tiết: [docs/ke-hoach-pha-2.md](docs/ke-hoach-pha-2.md).
 | B2 | Đường đọc sơ đồ luôn chạm CSDL; client mở lại vẫn nhận lại toàn bộ nội dung | Xong, đã đo; sửa 2 lỗi phiên đo phát hiện, đo lại ở `b3`: không còn 409 sai | [0003](docs/adr/0003-cache-hai-tang-etag.md) |
 | B3 | Mọi request có `X-Share-Token` đều tra CSDL, trong khi thu hồi phải có hiệu lực ngay | Xong, đã đo: SQL mỗi request của W2 −20% | [0004](docs/adr/0004-cache-token-chia-se.md) |
 | Rà soát | Gia cố sau B3: giới hạn body, khởi động khi Redis chết, bộ nhớ cache, CI, image | Xong | [0005](docs/adr/0005-ra-soat-gia-co-sau-b3.md) |
-| B4 | Chạy nhiều instance sau Nginx, tắt máy êm, sẵn sàng khi một instance chết | Xong, chờ số đo Kaggle (`b4`) | [0006](docs/adr/0006-mo-rong-ngang-san-sang.md) |
+| B4 | Chạy nhiều instance sau Nginx, tắt máy êm, sẵn sàng khi một instance chết | Xong, đã đo: một instance chết chỉ mất 1 request, ổn định lại sau 1 giây; 3 chỗ sửa sau phiên đo, chờ đo lại (`b4r`) | [0006](docs/adr/0006-mo-rong-ngang-san-sang.md) |
 | B5 | Rate limiting, bulkhead cho đăng nhập, phát hiện refresh token bị dùng lại | Chưa làm | |
 | B6 | Xuất PNG/SVG/PDF qua hàng đợi và worker riêng | Chưa làm | |
 | B7 | Lưu phiên bản hiệu quả (khử trùng lặp, nén) | Chưa làm | |

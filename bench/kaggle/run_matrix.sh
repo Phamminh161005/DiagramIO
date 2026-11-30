@@ -2,7 +2,7 @@
 # Chạy một ma trận đo trọn vẹn trong một phiên: ghi cấu hình máy, build jar từng cấu hình, tạo CSDL mẫu,
 # chạy mọi phép đo (lặp REPS lần, xen kẽ các cấu hình trong mỗi vòng), cuối cùng tổng hợp báo cáo.
 #
-#   bash bench/kaggle/run_matrix.sh [b12|b3|b4|tune|m0|quick]
+#   bash bench/kaggle/run_matrix.sh [b12|b3|b4|b4r|tune|m0|quick]
 #
 # b12    C0 (v2.0-m0), C1 (B1, tag v2.1-b1), C2 (B2, cache Caffeine), C3 (B2, Caffeine + Redis): W1, W2, W3 và
 #        EXPLAIN của C0, C1; mỗi phép đo 3 lần, khoảng 6,5-7 giờ trên Kaggle (REPS=2: 4,7 giờ ở phiên 20261126)
@@ -12,7 +12,11 @@
 # b4     mở rộng ngang (B4): C3 (một app nghe thẳng) so với C4x1, C4x2, C4x3 (1, 2, 3 instance sau Nginx), cùng jar,
 #        cùng 3 CPU, cùng tổng heap (JVM_HEAP chia đều) và tổng số kết nối CSDL (POOL_TOTAL, 12 = 1×12 = 2×6 = 3×4);
 #        W2 400, 700 req/s và sức chứa; W7 (kill -9 một instance) và W7r (khởi động lại cuốn chiếu) chỉ ở C4x3. Mỗi
-#        phép đo 2 lần, khoảng 4,5 giờ
+#        phép đo 2 lần, khoảng 4,5 giờ (phiên 20261128-050730-b4: 3,7 giờ)
+# b4r    đo lại B4 sau ba sửa đổi phiên b4 cho thấy cần (ADR-0006): Nginx giữ body trong bộ nhớ, khởi động lại cuốn chiếu
+#        chờ JVM ấm (ROLL_SETTLE), heap riêng cho mỗi instance. C3, C4x1 như b4; C4x3 giữ heap chia đều (682 MB) như
+#        b4, C4x3h mỗi instance 2 GB như khi mỗi instance có máy riêng. W2 400 req/s và sức chứa; W7 ở C4x3h; W7r ở cả
+#        C4x3 và C4x3h. Mỗi phép đo 2 lần, khoảng 3,5-4 giờ
 # tune   tinh chỉnh runtime của B1, mỗi lần một biến: pool Hikari 10 (mặc định) / 20, virtual threads; W2
 #
 # Warm-up 180 giây từ b3 trở đi: phiên b12 (60 giây) cho thấy JIT còn chạy suốt phút đầu của pha đo (CPU app ở
@@ -22,9 +26,10 @@
 # m0     cấu hình C0 (hiện trạng), kịch bản W1-W3, mỗi phép đo 3 lần: khoảng 3-4 giờ trên Kaggle
 # quick  chạy thử vài phút với dữ liệu nhỏ, để kiểm tra môi trường (gồm Redis, EXPLAIN) trước khi chạy thật
 #
-# Mỗi cấu hình là một git ref (REF_<cấu hình>) cộng tham số cho app (ARGS_<cấu hình>) và số instance sau Nginx
-# (INSTANCES_<cấu hình>, 0 = một app nghe thẳng); các biến này ghi đè giá trị mặc định của ma trận. Cùng một ref chỉ
-# build một lần (C2, C3 dùng chung một file jar, khác chế độ cache).
+# Mỗi cấu hình là một git ref (REF_<cấu hình>) cộng tham số cho app (ARGS_<cấu hình>), số instance sau Nginx
+# (INSTANCES_<cấu hình>, 0 = một app nghe thẳng) và heap mỗi instance (HEAP_<cấu hình>: split = chia đều JVM_HEAP,
+# hoặc một kích thước như 2g); các biến này ghi đè giá trị mặc định của ma trận. Cùng một ref chỉ build một lần (C2,
+# C3 dùng chung một file jar, khác chế độ cache).
 # Một dòng của PLAN có thể kèm ONLY=<cấu hình>[,<cấu hình>...]: chỉ chạy ở các cấu hình đó (W7 chỉ có nghĩa khi có
 # nhiều instance).
 # Biến môi trường khác: REPS, SCALE, WARMUP, MEASURE, RESULTS_DIR.
@@ -34,7 +39,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
 matrix=${1:-b12}
-declare -A DEFAULT_REF=() DEFAULT_ARGS=() DEFAULT_INSTANCES=()
+declare -A DEFAULT_REF=() DEFAULT_ARGS=() DEFAULT_INSTANCES=() DEFAULT_HEAP=()
 EXPLAIN=()
 case "$matrix" in
   b12)
@@ -85,7 +90,25 @@ case "$matrix" in
       "w2 fixed 700 WARMUP_RAMP=90"
       "w2 capacity auto RATE_START=100 RATE_STEP=100 RATE_MAX=3000 MAX_VUS=1000"
       "w7 fixed 400 WARMUP_RAMP=90 ONLY=C4x3"
-      "w7r fixed 400 WARMUP_RAMP=90 MEASURE=300 ONLY=C4x3"
+      "w7r fixed 400 WARMUP_RAMP=90 MEASURE=300 ROLL_SETTLE=5 ONLY=C4x3"
+    )
+    PROFILE_PLAN=()
+    ;;
+  b4r)
+    CONFIGS=(C3 C4x1 C4x3 C4x3h)
+    DEFAULT_ARGS=([C3]="--diagramio.cache.mode=two-level --spring.datasource.hikari.maximum-pool-size=$POOL_TOTAL"
+                  [C4x1]="--diagramio.cache.mode=two-level" [C4x3]="--diagramio.cache.mode=two-level"
+                  [C4x3h]="--diagramio.cache.mode=two-level")
+    DEFAULT_INSTANCES=([C4x1]=1 [C4x3]=3 [C4x3h]=3)
+    DEFAULT_HEAP=([C4x3h]=2g)
+    : "${REPS:=2}" "${SCALE:=1.0}" "${WARMUP:=180}" "${MEASURE:=180}"
+    # W7r: từ giây 70, mỗi instance thôi nhận traffic, khởi động lại (30-40 giây dưới tải ở phiên b4), rồi chờ 60 giây
+    # cho JVM ấm trước instance kế tiếp; pha đo 420 giây để đủ cho 3 instance và còn khoảng một phút sau đó
+    PLAN=(
+      "w2 fixed 400 WARMUP_RAMP=90"
+      "w2 capacity auto RATE_START=100 RATE_STEP=100 RATE_MAX=3000 MAX_VUS=1000"
+      "w7 fixed 400 WARMUP_RAMP=90 ONLY=C4x3h"
+      "w7r fixed 400 WARMUP_RAMP=90 MEASURE=420 ROLL_SETTLE=60 ONLY=C4x3,C4x3h"
     )
     PROFILE_PLAN=()
     ;;
@@ -126,6 +149,7 @@ case "$matrix" in
     DEFAULT_ARGS=([C1]="--diagramio.cache.mode=none" [C2]="--diagramio.cache.mode=local"
                   [C3]="--diagramio.cache.mode=two-level" [C4x2]="--diagramio.cache.mode=two-level")
     DEFAULT_INSTANCES=([C4x2]=2)
+    DEFAULT_HEAP=([C4x2]=768m)   # thử cả nhánh heap cố định cho mỗi instance
     EXPLAIN=(C1)
     : "${REPS:=1}" "${SCALE:=0.02}" "${WARMUP:=10}" "${MEASURE:=20}"
     export PROFILE_SECONDS=${PROFILE_SECONDS:-10}
@@ -135,12 +159,12 @@ case "$matrix" in
       "w2 capacity auto RATE_START=20 RATE_STEP=20 RATE_MAX=100 STEP=10 SETTLE=2 MAX_VUS=100 PRE_VUS=20 ONLY=C1,C2,C3"
       "w3 fixed 5 MAX_VUS=10 PRE_VUS=10 ONLY=C1,C2,C3"
       "w7 fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=60 ONLY=C4x2"
-      "w7r fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=90 ONLY=C4x2"
+      "w7r fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=90 ROLL_SETTLE=10 ONLY=C4x2"
     )
     PROFILE_PLAN=("w2 fixed 50 MAX_VUS=100 PRE_VUS=20")
     ;;
   *)
-    die "ma trận không có: $matrix (b12 | b3 | b4 | tune | m0 | quick)"
+    die "ma trận không có: $matrix (b12 | b3 | b4 | b4r | tune | m0 | quick)"
     ;;
 esac
 export WARMUP MEASURE
@@ -151,14 +175,16 @@ log "Phiên đo $session (ma trận $matrix, ${#CONFIGS[@]} cấu hình, $REPS l
 # Một lệnh in thông tin lỗi không được làm dừng cả phiên (env.txt vẫn có phần còn lại)
 bash "$BENCH_DIR/kaggle/env_report.sh" > "$session/env.txt" 2>&1 || log "CẢNH BÁO: env_report.sh báo lỗi, xem env.txt"
 
-declare -A JARS ARGS BUILT CFG_INSTANCES
+declare -A JARS ARGS BUILT CFG_INSTANCES CFG_HEAP
 for cfg in "${CONFIGS[@]}"; do
   ref_var="REF_$cfg"
   args_var="ARGS_$cfg"
   instances_var="INSTANCES_$cfg"
+  heap_var="HEAP_$cfg"
   ref=${!ref_var:-${DEFAULT_REF[$cfg]:-HEAD}}
   ARGS[$cfg]=${!args_var-${DEFAULT_ARGS[$cfg]:-}}
   CFG_INSTANCES[$cfg]=${!instances_var:-${DEFAULT_INSTANCES[$cfg]:-0}}
+  CFG_HEAP[$cfg]=${!heap_var:-${DEFAULT_HEAP[$cfg]:-split}}
   if [ "$matrix" = quick ] && [ -z "${!ref_var:-}" ]; then
     ref=WORKTREE
   fi
@@ -200,7 +226,8 @@ run_entry() {  # run_entry <rep> <cfg> <entry> [--profile]
     case "$word" in ONLY=*) ;; *) kept+=("$word") ;; esac
   done
   # shellcheck disable=SC2086 # extra cố ý rỗng hoặc một tham số
-  env "${kept[@]}" APP_ARGS="${ARGS[$cfg]}" bash "$BENCH_DIR/kaggle/run_one.sh" --config "$cfg" --jar "${JARS[$cfg]}" \
+  env "${kept[@]}" APP_ARGS="${ARGS[$cfg]}" INSTANCE_HEAP="${CFG_HEAP[$cfg]}" \
+    bash "$BENCH_DIR/kaggle/run_one.sh" --config "$cfg" --jar "${JARS[$cfg]}" \
     --workload "$workload" --mode "$mode" --level "$level" --rep "$rep" --session "$session" \
     --instances "${CFG_INSTANCES[$cfg]}" $extra \
     || log "CẢNH BÁO: lần chạy $cfg $entry (lặp $rep) lỗi, chạy tiếp các lần khác"

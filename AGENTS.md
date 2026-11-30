@@ -77,6 +77,9 @@
 - Readiness (`/actuator/health/readiness`) reports only the instance itself. Never add PostgreSQL, Redis or another shared dependency to it: one outage would take every instance out of the load balancer at once.
 - Keep the shutdown order (SmartLifecycle phases, higher stops first): readiness `REFUSING_TRAFFIC`, `ShutdownConfig` closes the listening socket (`WebServerGracefulShutdownLifecycle.SMART_LIFECYCLE_PHASE + 1`), Spring Boot drains running requests (`SHUTDOWN_TIMEOUT`), then beans that requests still need stop (`RedisCacheMonitor` at `SMART_LIFECYCLE_PHASE - 2048`). A new lifecycle bean that serves requests must use a phase below the web server's. `GracefulShutdownE2eTest` guards this.
 - A planned restart first takes the instance out of Nginx (`down`, reload, wait until no worker of the old configuration is left), then stops it: `deploy/rolling-restart.sh`. `nginx -s reload` returns before old workers exit; never assume it is done.
+- A rolling restart waits `SETTLE_SECONDS` (default 60) after an instance is ready before taking the next one out: a freshly started JVM uses 1-1.5 cores for 1-2 minutes while JIT compiles under load, and overlapping warm-ups saturated the CPU in the b4 session (p99 up to 12 s).
+- Nginx keeps every request body the app accepts in memory (`client_body_buffer_size` at least the app's 4 MB limit). A body buffered to a temporary file reaches the instance in a second write that waits 40 ms for a delayed ACK (Nginx sets no `TCP_NODELAY` on buffered upstream requests); b4 measured this on 17-20% of PUTs. `NginxFailoverE2eTest` checks that a 1 MB body is not buffered to a file.
+- Give each instance its own heap, sized for the in-JVM caches (up to 35% of a small heap) plus diagrams of up to 2 MB: 2 GB per container (heap 1.5 GB) in `docker-compose.scale.yml`. Splitting one heap budget across instances (682 MB each in b4) caused G1 evacuation failures and Full GCs under load.
 
 ## Data Integrity and Concurrency
 

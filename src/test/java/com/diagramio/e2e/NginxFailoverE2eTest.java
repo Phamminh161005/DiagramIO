@@ -198,7 +198,13 @@ class NginxFailoverE2eTest {
     /**
      * Body app nhận được (tới 4 MB) phải nằm trong bộ nhớ của Nginx. Body ghi ra file tạm được gửi cho app bằng một lần
      * ghi riêng sau phần header, và lần ghi đó chờ thêm 40 ms (Nagle gặp delayed ACK của app): phiên b4 đo được 17-20%
-     * số PUT chậm thêm đúng 40 ms (ADR-0006). Nginx ghi một cảnh báo mỗi khi dùng file tạm cho body.
+     * số PUT chậm thêm đúng 40 ms (ADR-0006). Nginx ghi cảnh báo "a client request body is buffered to a temporary
+     * file" mỗi khi dùng file tạm cho body của request.
+     *
+     * <p>Chỉ xét đúng cảnh báo đó. Response của PUT (cả sơ đồ, 1 MB) lớn hơn bộ đệm response của Nginx, nên khi client
+     * đọc chậm hơn app trả thì Nginx ghi response ra file tạm ("an upstream response is buffered to a temporary file"):
+     * việc khác, không làm app chờ, và tùy tốc độ của máy (CI của GitHub gặp một lần, phiên b4 trên Kaggle gặp 1 lần
+     * trong cả phiên). Xét cả hai thì test lúc đỏ lúc xanh.
      */
     @Test
     @Order(3)
@@ -210,7 +216,7 @@ class NginxFailoverE2eTest {
 
         assertThat(res.statusCode()).as(res.body()).isEqualTo(200);
         assertThat(nginx.getLogs().lines().filter(line -> line.contains("/diagrams/" + id)))
-                .noneMatch(line -> line.contains("buffered to a temporary file"));
+                .noneMatch(line -> line.contains("a client request body is buffered to a temporary file"));
     }
 
     @Test

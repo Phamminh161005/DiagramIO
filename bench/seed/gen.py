@@ -3,7 +3,8 @@
 
 Đầu ra (thư mục --out):
   csv/*.tsv          dữ liệu cho lệnh COPY (định dạng text của PostgreSQL), nạp bằng bench/kaggle/prepare_data.sh
-  fixtures/*.json    danh sách user, sơ đồ, token... cho kịch bản k6 (bench/k6)
+  fixtures/*.json    danh sách user, sơ đồ, token... cho kịch bản k6 (bench/k6); idle_users là các user kịch bản
+                     không dùng (W5 dò mật khẩu của chúng)
   manifest.json      số dòng, phân bố kích thước, SHA-256 từng file để chứng minh hai lần sinh giống hệt nhau
 
 Cùng seed và scale thì mọi file giống hệt nhau từng byte trên mọi máy: mỗi thực thể có bộ sinh số ngẫu nhiên
@@ -25,7 +26,8 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 
-GENERATOR_VERSION = 1
+# 2 (B5): thêm fixture idle_users; CSDL không đổi
+GENERATOR_VERSION = 2
 DEFAULT_SEED = 20261123
 
 # Quy mô ở scale = 1.0 (docs/ke-hoach-pha-2.md mục 3.2)
@@ -327,6 +329,8 @@ def generate(out: str, scale: float, seed: int, active_users: int, log) -> dict:
     fixtures = {
         "users": [{"i": i, "id": users[i]["id"], "email": users[i]["email"], "n": owned_counts[i]}
                   for i in range(n_active)],
+        # Tài khoản có thật mà kịch bản không đăng nhập: W5 dò mật khẩu của chúng (B5)
+        "idle_users": [{"i": i, "email": users[i]["email"]} for i in range(n_active, n_users)],
         "diagrams": [{"id": m["id"], "o": m["owner"], "t": m["title"], "ty": m["kind"], "p": m["public"],
                       "v": m["version"], "c": m["class"], "r": m["restore"]} for m in owned],
         "history": [{"id": m["id"], "o": m["owner"], "r": m["restore"], "c": m["class"], "n": m["versions"],

@@ -48,9 +48,10 @@ JWT_SECRET="${JWT_SECRET:-diagramio-bench-only-secret-not-for-production-0123456
 JWT_MINUTES="${JWT_MINUTES:-480}"
 # Tham số chung cho mọi cấu hình, kể cả bản dựng từ tag cũ, để phép so sánh luôn công bằng. Flame graph của M0
 # cho thấy Spring Security quan sát (observation) từng filter và mỗi lần cập nhật một LongTaskTimer O(n) theo số
-# request đang chạy: gần 8% CPU của app ở W2 là chi phí của chính phần đo. Hai cờ dưới đây tắt phần đó mà vẫn
-# giữ số liệu http.server.requests.
-BENCH_APP_ARGS="${BENCH_APP_ARGS---management.observations.enable.spring.security=false --management.observations.long-task-timer.enabled=false}"
+# request đang chạy: gần 8% CPU của app ở W2 là chi phí của chính phần đo. Hai cờ đầu tắt phần đó mà vẫn giữ số
+# liệu http.server.requests. app-bench.yml (B5): địa chỉ client giả lập bằng header, giới hạn theo địa chỉ đặt cao;
+# tham số của từng cấu hình (APP_ARGS) thắng các giá trị trong file đó.
+BENCH_APP_ARGS="${BENCH_APP_ARGS---management.observations.enable.spring.security=false --management.observations.long-task-timer.enabled=false --spring.config.additional-location=optional:file:$BENCH_DIR/kaggle/app-bench.yml}"
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 die() { echo "[$(date +%H:%M:%S)] LỖI: $*" >&2; exit 1; }

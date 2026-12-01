@@ -11,7 +11,8 @@ Giữ lại:
   tomcat_threads_*                                 luồng xử lý request
   jvm_gc_pause_seconds_{count,sum}, jvm_memory_used_bytes (heap), jvm_threads_live_threads,
   process_cpu_usage, system_cpu_usage
-  cache_*, diagramio_*                             cache sơ đồ (B2): trúng/trượt L1 (Caffeine) và L2 (Redis)
+  cache_*, diagramio_*                             cache sơ đồ (B2): trúng/trượt L1 (Caffeine) và L2 (Redis);
+                                                   cache token (B3); giới hạn tần suất, phép băm mật khẩu (B5)
 """
 
 from __future__ import annotations

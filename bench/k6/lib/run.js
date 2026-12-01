@@ -4,8 +4,9 @@ import exec from 'k6/execution';
 import { Gauge } from 'k6/metrics';
 import {
   ABORT_ERROR_RATE, ABORT_P95_MS, MAX_VUS, MEASURE, MODE, OUT, PRE_VUS, RAMP_FROM, RATE, RATE_MAX, RATE_START,
-  RATE_STEP, RUN_CONFIG, SETTLE, STEP, VUS, WARMUP, WARMUP_RAMP,
+  RATE_STEP, RUN_CONFIG, SETTLE, SLOT, STEP, STORM_KINDS, STORM_OUTCOMES, STORM_RATE, VUS, WARMUP, WARMUP_RAMP,
 } from './config.js';
+import { stormScenario, stormSummaryLines, stormWindow } from './storm.js';
 
 // Thời điểm kịch bản bắt đầu (ms từ epoch), để đối chiếu với số liệu phía server theo thời gian
 const scenarioStart = new Gauge('scenario_start_ms');
@@ -67,6 +68,11 @@ function scenario() {
   };
 }
 
+/** Tên ô thời gian thứ k của pha đo (W5): t00, t01... */
+function slotName(k) {
+  return `t${pad2(k)}`;
+}
+
 /**
  * Ngưỡng của k6. Phần lớn chỉ để k6 tính số liệu riêng (submetric) cho pha đo và từng thao tác, không bao giờ
  * trượt. Riêng chế độ capacity dừng sớm khi một bậc đã quá tải rõ ràng (p95 hoặc tỉ lệ lỗi vượt ngưỡng dừng).
@@ -91,12 +97,38 @@ function thresholds(ops) {
       t[`http_reqs{phase:measure,op:${op}}`] = ['count>=0'];
     }
   }
+  if (STORM_RATE > 0) {
+    // W5: request của W2 trước, trong, sau cơn bão và theo từng ô SLOT giây; kết quả đăng nhập của cơn bão
+    for (const w of ['before', 'during', 'after']) {
+      t[`http_req_duration{phase:measure,window:${w}}`] = compute;
+      t[`http_req_failed{phase:measure,window:${w}}`] = ['rate>=0'];
+      t[`http_reqs{phase:measure,window:${w}}`] = ['count>=0'];
+    }
+    for (let k = 0; k < Math.ceil(MEASURE / SLOT); k++) {
+      t[`http_req_duration{phase:measure,slot:${slotName(k)}}`] = compute;
+      t[`http_req_failed{phase:measure,slot:${slotName(k)}}`] = ['rate>=0'];
+    }
+    for (const kind of STORM_KINDS) {
+      t[`http_req_duration{phase:storm,kind:${kind}}`] = compute;
+      for (const outcome of STORM_OUTCOMES) {
+        t[`storm_responses{kind:${kind},outcome:${outcome}}`] = ['count>=0'];
+      }
+    }
+    t['http_req_duration{phase:storm,kind:rush,status:200}'] = compute;
+    t['dropped_iterations{scenario:main}'] = ['count>=0'];
+    t['dropped_iterations{scenario:storm}'] = ['count>=0'];
+  }
   return t;
 }
 
 export function buildOptions(ops) {
+  const scenarios = { main: scenario() };
+  const storm = stormScenario();
+  if (storm) {
+    scenarios.storm = storm;
+  }
   return {
-    scenarios: { main: scenario() },
+    scenarios,
     thresholds: thresholds(ops),
     summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)', 'count'],
     discardResponseBodies: true,   // chỉ đọc body khi cần (responseType: 'text'), đỡ CPU cho máy tạo tải
@@ -118,6 +150,13 @@ export function phaseTags() {
   const elapsed = (Date.now() - exec.scenario.startTime) / 1000;
   if (elapsed < WARMUP) {
     return { phase: 'warmup' };
+  }
+  if (STORM_RATE > 0) {
+    const intoMeasure = elapsed - WARMUP;
+    return {
+      phase: 'measure', window: stormWindow(intoMeasure),
+      slot: slotName(Math.min(Math.floor(intoMeasure / SLOT), Math.ceil(MEASURE / SLOT) - 1)),
+    };
   }
   if (MODE !== 'capacity') {
     return { phase: 'measure' };
@@ -163,6 +202,7 @@ function textSummary(data, ops) {
       }
     }
   }
+  lines.push(...stormSummaryLines(data.metrics));
   return lines.join('\n') + '\n';
 }
 

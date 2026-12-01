@@ -2,7 +2,7 @@
 # Chạy một ma trận đo trọn vẹn trong một phiên: ghi cấu hình máy, build jar từng cấu hình, tạo CSDL mẫu,
 # chạy mọi phép đo (lặp REPS lần, xen kẽ các cấu hình trong mỗi vòng), cuối cùng tổng hợp báo cáo.
 #
-#   bash bench/kaggle/run_matrix.sh [b12|b3|b4|b4r|tune|m0|quick]
+#   bash bench/kaggle/run_matrix.sh [b12|b3|b4|b4r|b5|tune|m0|quick]
 #
 # b12    C0 (v2.0-m0), C1 (B1, tag v2.1-b1), C2 (B2, cache Caffeine), C3 (B2, Caffeine + Redis): W1, W2, W3 và
 #        EXPLAIN của C0, C1; mỗi phép đo 3 lần, khoảng 6,5-7 giờ trên Kaggle (REPS=2: 4,7 giờ ở phiên 20261126)
@@ -17,6 +17,12 @@
 #        chờ JVM ấm (ROLL_SETTLE), heap riêng cho mỗi instance. C3, C4x1 như b4; C4x3 giữ heap chia đều (682 MB) như
 #        b4, C4x3h mỗi instance 2 GB như khi mỗi instance có máy riêng. W2 400 req/s và sức chứa; W7 ở C4x3h; W7r ở cả
 #        C4x3 và C4x3h. Mỗi phép đo 2 lần, khoảng 3,5-4 giờ
+# b5     bảo vệ phần đăng nhập (B5): W5 = W2 400 req/s cộng bão đăng nhập 100 lần/giây trong 60 giây giữa pha đo.
+#        Một instance sau Nginx ở mọi cấu hình (bulkhead là của một JVM: nhiều instance trên cùng máy thì số phép băm
+#        cùng lúc nhân lên, ADR-0007). C4x1: cờ B5 tắt (không giới hạn tần suất, không bulkhead); C5: giới hạn thật,
+#        bulkhead mặc định (một nửa số CPU JVM thấy: 1 trên 3 CPU của hệ thống được đo); C5n2: bulkhead 2 (số CPU - 1,
+#        công thức của kế hoạch). Thêm W2 400 req/s ở C4x1 và C5 để thấy chi phí của B5 khi không có bão. Mỗi phép đo
+#        2 lần, khoảng 1,5 giờ
 # tune   tinh chỉnh runtime của B1, mỗi lần một biến: pool Hikari 10 (mặc định) / 20, virtual threads; W2
 #
 # Warm-up 180 giây từ b3 trở đi: phiên b12 (60 giây) cho thấy JIT còn chạy suốt phút đầu của pha đo (CPU app ở
@@ -112,6 +118,22 @@ case "$matrix" in
     )
     PROFILE_PLAN=()
     ;;
+  b5)
+    CONFIGS=(C4x1 C5 C5n2)
+    # app-bench.yml nâng giới hạn theo địa chỉ cho mọi cấu hình; C5, C5n2 đặt lại giá trị thật của application.yml
+    real_limits="--diagramio.rate-limit.credentials-per-ip.capacity=20 --diagramio.rate-limit.refresh-per-ip.capacity=60"
+    DEFAULT_ARGS=([C4x1]="--diagramio.cache.mode=two-level --diagramio.rate-limit.enabled=false --diagramio.auth.hashing.bulkhead=false"
+                  [C5]="--diagramio.cache.mode=two-level $real_limits"
+                  [C5n2]="--diagramio.cache.mode=two-level $real_limits --diagramio.auth.hashing.max-concurrent=2")
+    DEFAULT_INSTANCES=([C4x1]=1 [C5]=1 [C5n2]=1)
+    : "${REPS:=2}" "${SCALE:=1.0}" "${WARMUP:=180}" "${MEASURE:=180}"
+    # Bão từ giây 60 tới giây 120 của pha đo: p95 của W2 trước, trong, sau bão mỗi phần 60 giây
+    PLAN=(
+      "w5 fixed 400 WARMUP_RAMP=90 STORM_RATE=100 STORM_AT=60 STORM_DURATION=60"
+      "w2 fixed 400 WARMUP_RAMP=90 ONLY=C4x1,C5"
+    )
+    PROFILE_PLAN=()
+    ;;
   tune)
     CONFIGS=(C1 C1pool20 C1vt)
     DEFAULT_REF=([C1]=v2.1-b1 [C1pool20]=v2.1-b1 [C1vt]=v2.1-b1)
@@ -144,11 +166,12 @@ case "$matrix" in
     ;;
   quick)
     # Cây làm việc hiện tại ở ba chế độ cache (đường không cache, Caffeine, Redis), cộng hai instance sau Nginx
-    # với cả hai kiểu sự cố của W7
-    CONFIGS=(C1 C2 C3 C4x2)
+    # với cả hai kiểu sự cố của W7, cộng một instance sau Nginx với giới hạn thật của B5 cho W5
+    CONFIGS=(C1 C2 C3 C4x2 C5)
     DEFAULT_ARGS=([C1]="--diagramio.cache.mode=none" [C2]="--diagramio.cache.mode=local"
-                  [C3]="--diagramio.cache.mode=two-level" [C4x2]="--diagramio.cache.mode=two-level")
-    DEFAULT_INSTANCES=([C4x2]=2)
+                  [C3]="--diagramio.cache.mode=two-level" [C4x2]="--diagramio.cache.mode=two-level"
+                  [C5]="--diagramio.cache.mode=two-level --diagramio.rate-limit.credentials-per-ip.capacity=20 --diagramio.rate-limit.refresh-per-ip.capacity=60")
+    DEFAULT_INSTANCES=([C4x2]=2 [C5]=1)
     DEFAULT_HEAP=([C4x2]=768m)   # thử cả nhánh heap cố định cho mỗi instance
     EXPLAIN=(C1)
     : "${REPS:=1}" "${SCALE:=0.02}" "${WARMUP:=10}" "${MEASURE:=20}"
@@ -160,11 +183,12 @@ case "$matrix" in
       "w3 fixed 5 MAX_VUS=10 PRE_VUS=10 ONLY=C1,C2,C3"
       "w7 fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=60 ONLY=C4x2"
       "w7r fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=90 ROLL_SETTLE=10 ONLY=C4x2"
+      "w5 fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=40 STORM_RATE=20 STORM_AT=10 STORM_DURATION=20 STORM_VICTIMS=5 STORM_MAX_VUS=60 ONLY=C5"
     )
     PROFILE_PLAN=("w2 fixed 50 MAX_VUS=100 PRE_VUS=20")
     ;;
   *)
-    die "ma trận không có: $matrix (b12 | b3 | b4 | b4r | tune | m0 | quick)"
+    die "ma trận không có: $matrix (b12 | b3 | b4 | b4r | b5 | tune | m0 | quick)"
     ;;
 esac
 export WARMUP MEASURE

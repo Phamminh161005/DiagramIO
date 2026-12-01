@@ -1,5 +1,6 @@
 // W2: hỗn hợp thực tế ~85% đọc / 15% ghi trên dữ liệu bench (docs/ke-hoach-pha-2.md mục 3.3).
 // W3: cùng kịch bản nhưng chỉ thao tác trên sơ đồ 500 KB - 1,5 MB: chạy với -e SIZE_CLASS=L -e WORKLOAD=w3.
+// W5 (B5): W2 cộng một cơn bão đăng nhập giữa pha đo (lib/storm.js): chạy với -e STORM_RATE=100 -e WORKLOAD=w5.
 //
 // Mỗi iteration là đúng một request, nên tốc độ đến (iteration/giây) của mô hình tải mở chính là request/giây.
 // Thao tác ghi của mỗi VU chỉ chạm các sơ đồ trong phân vùng riêng của VU đó, nên không có hai VU sửa cùng
@@ -12,6 +13,7 @@ import { FIXTURES, MAX_VUS, PAGE_SIZE, SIZE_CLASS } from './lib/config.js';
 import { fixture, payloads, pick, uniform, weighted, zipfIndex } from './lib/data.js';
 import { call, loginAll } from './lib/api.js';
 import { buildOptions, summary } from './lib/run.js';
+import { stormLogin } from './lib/storm.js';
 
 const WORKLOAD = __ENV.WORKLOAD || (SIZE_CLASS === 'L' ? 'w3' : 'w2');
 
@@ -299,6 +301,11 @@ for (const op of OPS) {
 
 export default function (data) {
   OPERATIONS[weighted(MIX)](data);
+}
+
+// Kịch bản "storm" của W5 (chỉ có khi STORM_RATE > 0)
+export function storm() {
+  stormLogin();
 }
 
 export function handleSummary(data) {

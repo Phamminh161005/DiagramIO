@@ -17,4 +17,10 @@ public interface RefreshTokenJpaRepository extends JpaRepository<RefreshTokenEnt
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update RefreshTokenEntity t set t.revoked = true where t.id = :id and t.revoked = false")
     int revoke(@Param("id") UUID id);
+
+    /** Thu hồi mọi token còn dùng được của một họ (B5): token bị dùng lại, hoặc đăng xuất. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update RefreshTokenEntity t set t.revoked = true where t.familyId = :familyId and t.revoked = false")
+    int revokeFamily(@Param("familyId") UUID familyId);
 }

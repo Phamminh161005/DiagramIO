@@ -13,4 +13,7 @@ public interface RefreshTokenRepository {
 
     /** Thu hồi bằng một câu UPDATE có điều kiện; false nếu token không có hoặc đã bị thu hồi trước đó. */
     boolean revoke(UUID id);
+
+    /** Thu hồi mọi token còn dùng được của một họ bằng một câu UPDATE; trả số token vừa thu hồi. */
+    int revokeFamily(UUID familyId);
 }

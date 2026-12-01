@@ -1,0 +1,15 @@
+# Cấu hình thêm cho app khi đo (BENCH_APP_ARGS trong bench/kaggle/env.sh: spring.config.additional-location), dùng cho
+# mọi cấu hình, kể cả bản dựng từ tag cũ (khóa nào bản đó không có thì bị bỏ qua). Tham số dòng lệnh của từng cấu hình
+# (APP_ARGS, DEFAULT_ARGS của run_matrix.sh) thắng các giá trị ở đây. Không dùng file này ngoài bộ đo.
+diagramio:
+  rate-limit:
+    # B5 (docs/adr/0007-bao-ve-dang-nhap.md): máy tạo tải giả lập nhiều client bằng header này. Chỉ ở bộ đo: client tự
+    # đặt header là tự đổi được địa chỉ của mình, vượt qua giới hạn theo địa chỉ
+    client-ip-header: X-Bench-Client-Ip
+    # Mọi request của bộ đo đến từ một máy: giới hạn theo địa chỉ đặt cao để bước đăng nhập lúc chuẩn bị không bị chặn
+    # (kế hoạch, B5 mục 4). W5 dùng giới hạn thật: cấu hình C5 của ma trận b5 đặt lại trên dòng lệnh. Giới hạn số lần
+    # đăng nhập sai theo email giữ như thật (bộ đo luôn dùng đúng mật khẩu, trừ cơn bão của W5)
+    credentials-per-ip:
+      capacity: 1000000
+    refresh-per-ip:
+      capacity: 1000000

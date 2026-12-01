@@ -189,7 +189,7 @@ Cấu hình cộng dồn, mỗi bước thêm một cải tiến để thấy ph
 | B8 | PUT toàn bộ sơ đồ | PATCH thao tác + WebSocket | W4 | Tỉ lệ 409, byte mỗi lần sửa, độ trễ lan truyền |
 | Tổng | C0 | C-final | W1, W2, W3 | Kết quả tổng của pha 2 |
 
-- Cải tiến nào làm được thì đặt sau cờ cấu hình (`diagramio.cache.mode`, `diagramio.ratelimit.enabled`, `diagramio.export.mode`, ...) để so A/B trên **cùng một file jar**. B1 đổi câu truy vấn nên so theo tag.
+- Cải tiến nào làm được thì đặt sau cờ cấu hình (`diagramio.cache.mode`, `diagramio.rate-limit.enabled`, `diagramio.export.mode`, ...) để so A/B trên **cùng một file jar**. B1 đổi câu truy vấn nên so theo tag.
 - B6 cần một bản "trước" để so, nên làm cả export đồng bộ (đơn giản) lẫn bất đồng bộ, chuyển bằng `diagramio.export.mode=sync|async`.
 - Ước lượng: mỗi lần chạy mất ~5–6 phút (reset DB, khởi động, warm-up, đo). Các phép so sánh trên, mỗi phép lặp 3 lần, tổng khoảng 6–8 giờ, nên chia 2 phiên Kaggle (tối đa 12 giờ mỗi phiên), phiên nào cũng chạy C0 đối chứng. Ghi kết quả vào `/kaggle/working` ngay sau từng lần chạy để không mất khi phiên dừng.
 
@@ -436,6 +436,13 @@ W7: dòng thời gian lỗi và p99 quanh lúc `kill -9`. GET được Nginx chu
 
 **Đo.** W5: p95 các endpoint không phải đăng nhập trong lúc bão, so C4 với C5; số request bị 429 hoặc 503; CPU; số lần thử sai trước khi bị chặn.
 
+*Đã làm ([ADR-0007](adr/0007-bao-ve-dang-nhap.md), tag `v2.5-b5`), khác kế hoạch ở mấy điểm:*
+- Token bucket tự viết (một cài đặt trong JVM, một script Lua trên Redis dùng `TIME` của Redis) thay cho Bucket4j: backend Redis của Bucket4j có kết nối riêng, nằm ngoài bộ theo dõi Redis của B2, trong khi giới hạn phải chuyển sang tính trong JVM theo đúng công tắc đó khi Redis lỗi. Đăng nhập và đăng ký dùng chung một giới hạn theo địa chỉ (cả hai đều tốn một phép băm); refresh token có giới hạn riêng (60 lần mỗi phút). Giới hạn theo email lấy token **trước** khi kiểm tra mật khẩu (đăng nhập đúng thì đặt lại), để các lần thử song song không cùng lọt.
+- Chỉ tin `X-Forwarded-For` khi request đến từ proxy tin cậy: `TrustedProxyHeaderFilter` thay cho `forward-headers-strategy=framework`, và Nginx ghi đè header này thay vì nối thêm (nối thêm thì client tự chọn được địa chỉ).
+- Bulkhead mặc định một nửa số CPU (ít nhất 1) thay cho vCPU − 1: trên 3 CPU dùng chung với PostgreSQL, vCPU − 1 chỉ chừa một nhân cho mọi thứ khác. Ma trận `b5` đo cả hai (C5: 1, C5n2: 2).
+- Cờ là `diagramio.rate-limit.enabled` và `diagramio.auth.hashing.bulkhead`. Header địa chỉ giả lập của bộ đo được bật bằng file cấu hình riêng của bộ đo (`bench/kaggle/app-bench.yml`), không có profile `bench` trong jar.
+- W5 chạy một instance sau Nginx (bulkhead là của một JVM). Cơn bão gồm ba loại client để thử từng cơ chế: dò mật khẩu từ ít địa chỉ (giới hạn theo địa chỉ), dò ít tài khoản từ nhiều địa chỉ (giới hạn theo email), người dùng thật cùng đăng nhập (bulkhead).
+
 ### B6. Export sơ đồ qua hàng đợi và worker riêng (Should)
 
 **Bài toán (từ đặc tả).** AGENTS.md xếp export PNG, SVG, PDF, JSON vào pha 2. Vẽ ảnh một sơ đồ 1.000+ phần tử tốn CPU và RAM, từ hàng trăm ms đến vài giây. Nếu làm đồng bộ trong luồng HTTP thì luồng Tomcat và kết nối bị giữ lâu, một đợt export làm chậm cả hệ thống, client dễ timeout.
@@ -633,7 +640,8 @@ Báo cáo kết quả trình bày mọi bài toán theo cùng một khung: kịc
   - [x] Số đo trên Kaggle (ma trận `b4`, [kết quả](pha-2/ket-qua.md) mục 8): một instance chết chỉ mất 1 request, ổn định lại sau 1 giây (QA-A1 đạt); sức chứa giảm khi thêm instance trên một máy (QA-S1 không đạt, giải thích được)
   - [x] Sửa ba chỗ phiên `b4` tìm ra: body của Nginx trong bộ nhớ (PUT chậm 40 ms), chờ JVM ấm khi khởi động lại cuốn chiếu, heap riêng cho mỗi instance (tag `v2.4.1`)
   - [ ] Đo lại (ma trận `b4r`)
-- [ ] B5: rate limit, bulkhead BCrypt, phát hiện refresh token bị dùng lại, W5
+- [x] B5: giới hạn tần suất theo địa chỉ và theo email (token bucket, Redis khi nhiều instance), chỉ tin `X-Forwarded-For` từ proxy tin cậy, bulkhead BCrypt, họ refresh token và phát hiện dùng lại, W5 ([ADR-0007](adr/0007-bao-ve-dang-nhap.md), tag `v2.5-b5`)
+  - [ ] Số đo trên Kaggle (ma trận `b5`)
 - [ ] `ArchitectureTest` mở rộng; `AGENTS.md` cập nhật quy tắc pha 2
 
 **Should**

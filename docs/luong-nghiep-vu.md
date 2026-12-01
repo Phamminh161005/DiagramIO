@@ -19,6 +19,8 @@ Trong các sơ đồ, ô bo tròn màu xanh lá là điểm bắt đầu hoặc 
 | 403 | Đã biết người gọi là ai (có tài khoản, hoặc có link của chính sơ đồ đó) nhưng không đủ quyền với sơ đồ |
 | 404 | Không tìm thấy sơ đồ, phiên bản, link, hoặc token chia sẻ đã bị thu hồi |
 | 409 | Xung đột: version sơ đồ đã thay đổi, email hoặc username đã tồn tại |
+| 429 | Quá giới hạn tần suất: quá nhiều lần đăng nhập, đăng ký hay refresh token từ một địa chỉ, hoặc quá nhiều lần đăng nhập sai với một email; kèm `Retry-After` (số giây nên chờ) |
+| 503 | Tạm thời không phục vụ được một cách an toàn: quá nhiều phép băm mật khẩu đang chạy cùng lúc, hoặc không đổi được link chia sẻ vì cache dùng chung không phản hồi; kèm `Retry-After`, dữ liệu giữ nguyên |
 
 ---
 
@@ -32,6 +34,9 @@ Mỗi request đi qua hai filter trước khi tới controller: filter JWT, sau 
 
 - JWT hợp lệ là JWT có chữ ký đúng và chưa hết hạn. "Có token chia sẻ" nghĩa là request có header `X-Share-Token` và token đó vẫn còn trong bảng `diagram_shares`. Kết quả tra token được cache (khóa là SHA-256 của token, [ADR-0004](adr/0004-cache-token-chia-se.md)) nhưng thu hồi và đổi quyền vẫn có hiệu lực ngay từ request tiếp theo, ở mọi instance.
 - Trước cả hai filter, body lớn hơn 4 MB bị từ chối với 413 mà không đọc (không thì một body vài chục MB bị parse hết rồi mới bị từ chối, vài request như vậy làm app hết bộ nhớ).
+- Đăng nhập, đăng ký, refresh token còn qua giới hạn tần suất theo địa chỉ client, cũng trước filter JWT ([ADR-0007](adr/0007-bao-ve-dang-nhap.md)): mặc định 20 lần mỗi phút cho đăng nhập và đăng ký cộng lại (cả hai đều tốn một phép băm mật khẩu), 60 lần mỗi phút cho refresh token. Vượt thì 429 ngay, không tốn phép băm hay truy vấn nào. Địa chỉ client là địa chỉ của kết nối, hoặc giá trị `X-Forwarded-For` nếu kết nối đến từ proxy tin cậy (Nginx); header đó từ client khác bị bỏ qua.
+- Đăng nhập sai liên tiếp với một email bị giới hạn: sau 5 lần sai thì chỉ được thử một lần mỗi 3 phút (đầy lại sau 15 phút), kể cả với mật khẩu đúng và từ địa chỉ khác; đăng nhập đúng xóa số lần sai. Email chưa đăng ký cũng bị đếm như vậy, để 429 không cho biết email nào đã đăng ký.
+- Phép băm mật khẩu (đăng nhập, đăng ký, đổi mật khẩu) có trần số lần chạy cùng lúc: request vượt trần chờ tối đa 1 giây rồi nhận 503, để một đợt đăng nhập dồn dập không chiếm hết CPU của các endpoint khác. Lần đăng nhập bị 503 không bị tính là sai.
 - Endpoint công khai gồm đăng ký, đăng nhập, refresh token, `/health`, `/shares/{token}`, Swagger, `GET /diagrams/public` và `GET /diagrams/{id}`. Với `GET /diagrams/{id}`, người chưa đăng nhập vẫn vào được controller, sau đó service mới quyết định có cho xem hay không.
 - Bước "Đủ quyền, dữ liệu đúng?" là phần kiểm tra trong service: dữ liệu gửi lên có đúng định dạng (400), quyền theo `Caller` qua `DiagramAccess` (mục 2, không đủ thì 403, hoặc 401 nếu người gọi không có tài khoản lẫn link của sơ đồ), sơ đồ có tồn tại (404), version có khớp (409). Các mục sau mô tả chi tiết phần này cho từng luồng.
 - Người đã đăng nhập mà vẫn gửi `X-Share-Token` thì hai thông tin được gộp lại. Nhờ vậy chủ sơ đồ mở link của chính mình vẫn giữ quyền chủ, và người sửa có đăng nhập vẫn được ghi vào `updated_by`.
@@ -61,7 +66,11 @@ Access token chỉ có hạn 15 phút. Refresh token có hạn 7 ngày nhưng ch
 - Các bước từ tìm token tới cấp token mới chạy trong một transaction. Lỗi ở bước nào cũng rollback toàn bộ, nên không xảy ra trường hợp token cũ đã bị thu hồi mà token mới chưa được lưu.
 - "Token còn dùng được" nghĩa là SHA-256 của token có trong bảng `refresh_tokens`, chưa bị thu hồi và chưa hết hạn.
 - Refresh token mới là chuỗi ngẫu nhiên 32 byte, DB chỉ lưu bản băm cùng hạn 7 ngày.
-- Gửi lại một refresh token đã dùng sẽ nhận 401. Đăng xuất (`POST /auth/logout`) cũng chỉ là đặt `revoked = true` cho token được gửi lên.
+- Mỗi lần đăng nhập mở một "họ" refresh token (`family_id`); token sinh ra từ các lần làm mới nối tiếp thuộc cùng họ, tức là cùng một phiên đăng nhập.
+- Gửi lại một refresh token đã thu hồi (đã dùng để làm mới, hoặc đã đăng xuất) nhận 401, và **mọi token còn dùng được của cùng họ bị thu hồi**, kể cả token mới nhất trong tay người dùng thật: có hai bên cùng cầm một token, server không biết bên nào là chủ, nên kết thúc cả phiên ([ADR-0007](adr/0007-bao-ve-dang-nhap.md), theo OAuth 2.0 Security BCP). Người dùng đăng nhập lại; kẻ gian mất token đã đánh cắp. Việc thu hồi họ được commit trước khi trả 401.
+- Hai request đồng thời cùng một token: câu `UPDATE ... WHERE NOT revoked` chỉ cho một request thắng, request thua cũng thu hồi cả họ như trên. Client nên chỉ làm mới một lần tại một thời điểm (ví dụ nhiều tab dùng chung một lần làm mới).
+- Đăng xuất (`POST /auth/logout`) thu hồi cả họ của token được gửi lên: phiên đăng nhập đó kết thúc, phiên trên thiết bị khác không bị ảnh hưởng. Access token đã cấp vẫn dùng được tới khi hết hạn (15 phút).
+- Trước mọi bước, giới hạn tần suất theo địa chỉ client (mục 1) có thể trả 429.
 
 ## 4. Cập nhật sơ đồ (optimistic locking)
 

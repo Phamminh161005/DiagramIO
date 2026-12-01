@@ -1,10 +1,11 @@
 // Gửi request tới DiagramIO kèm tag để k6 tách số liệu theo pha (warm-up/đo), thao tác (op) và endpoint.
 import http from 'k6/http';
+import { sleep } from 'k6';
 import { Counter } from 'k6/metrics';
-import { API } from './config.js';
+import { API, CLIENT_IP_HEADER, PASSWORD } from './config.js';
 import { phaseTags } from './run.js';
 
-export const PASSWORD = __ENV.PASSWORD || 'uet123456';
+export { PASSWORD };
 
 // 2xx và 304 là phản hồi đúng; mọi mã khác được tính vào http_req_failed
 http.setResponseCallback(http.expectedStatuses({ min: 200, max: 299 }, 304));
@@ -35,7 +36,7 @@ function countStatus(status) {
  * thay vì theo từng URL. Body chỉ được đọc khi readBody = true (mặc định k6 bỏ body để đỡ CPU).
  */
 export function call(method, route, path, { op, body = null, token = null, shareToken = null, ifNoneMatch = null,
-  readBody = false } = {}) {
+  readBody = false, client = null } = {}) {
   const tags = phaseTags();
   tags.op = op;
   tags.name = `${method} ${route}`;
@@ -48,6 +49,9 @@ export function call(method, route, path, { op, body = null, token = null, share
   }
   if (ifNoneMatch) {
     headers['If-None-Match'] = ifNoneMatch;
+  }
+  if (client) {
+    headers[CLIENT_IP_HEADER] = client;   // địa chỉ client giả lập (B5)
   }
   if (body !== null) {
     headers['Content-Type'] = 'application/json';
@@ -63,26 +67,51 @@ export function call(method, route, path, { op, body = null, token = null, share
   return res;
 }
 
-/** Đăng nhập trước khi đo (trong setup), song song từng nhóm nhỏ; trả access token theo thứ tự users. */
+/** Số giây server bảo chờ trước khi thử lại (429, 503 của B5), ít nhất 1. */
+export function retryAfter(res) {
+  const seconds = parseInt(res.headers['Retry-After'], 10);
+  return isNaN(seconds) || seconds < 1 ? 1 : seconds;
+}
+
+/**
+ * Đăng nhập trước khi đo (trong setup), song song từng nhóm nhỏ; trả access token theo thứ tự users. Mỗi user đăng
+ * nhập từ một địa chỉ riêng (header CLIENT_IP_HEADER), như các client thật; bị giới hạn (429) hay bulkhead của BCrypt
+ * đầy (503) thì chờ Retry-After rồi thử lại.
+ */
 export function loginAll(users) {
-  const tokens = [];
+  const tokens = new Array(users.length);
   const batch = 10;
-  for (let start = 0; start < users.length; start += batch) {
-    const requests = [];
-    for (let i = start; i < Math.min(users.length, start + batch); i++) {
-      requests.push(['POST', `${API}/auth/login`, JSON.stringify({ email: users[i].email, password: PASSWORD }), {
-        headers: { 'Content-Type': 'application/json' }, responseType: 'text',
-        tags: { phase: 'setup', op: 'login', name: 'POST /auth/login' },
-      }]);
+  let pending = users.map((u, i) => i);
+  for (let round = 1; pending.length > 0; round++) {
+    if (round > 10) {
+      throw new Error(`${pending.length} user vẫn chưa đăng nhập được sau 10 lượt (429/503)`);
     }
-    const responses = http.batch(requests);
-    for (let k = 0; k < responses.length; k++) {
-      const res = responses[k];
-      if (res.status !== 200) {
-        throw new Error(`đăng nhập ${users[start + k].email} thất bại: ${res.status} ${res.body}`);
+    const retry = [];
+    let wait = 0;
+    for (let start = 0; start < pending.length; start += batch) {
+      const slice = pending.slice(start, start + batch);
+      const responses = http.batch(slice.map((i) => ['POST', `${API}/auth/login`,
+        JSON.stringify({ email: users[i].email, password: PASSWORD }), {
+          headers: { 'Content-Type': 'application/json', [CLIENT_IP_HEADER]: `setup-${i}` }, responseType: 'text',
+          tags: { phase: 'setup', op: 'login', name: 'POST /auth/login' },
+        }]));
+      for (let k = 0; k < responses.length; k++) {
+        const res = responses[k];
+        if (res.status === 200) {
+          tokens[slice[k]] = res.json('accessToken');
+        } else if (res.status === 429 || res.status === 503) {
+          retry.push(slice[k]);
+          wait = Math.max(wait, retryAfter(res));
+        } else {
+          throw new Error(`đăng nhập ${users[slice[k]].email} thất bại: ${res.status} ${res.body}`);
+        }
       }
-      tokens.push(res.json('accessToken'));
     }
+    if (retry.length > 0) {
+      console.warn(`${retry.length} lần đăng nhập bị từ chối tạm (429/503), thử lại sau ${Math.min(wait, 30)} giây`);
+      sleep(Math.min(wait, 30));
+    }
+    pending = retry;
   }
   return tokens;
 }

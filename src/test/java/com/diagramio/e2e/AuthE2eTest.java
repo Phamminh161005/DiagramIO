@@ -215,16 +215,23 @@ class AuthE2eTest extends E2eTestBase {
     }
 
     @Test
-    void refreshRotatedOldTokenReturns401() {
+    void refreshReusingRotatedTokenReturns401AndEndsTheWholeSession() {
+        // B5 (ADR-0007, OAuth 2.0 Security BCP): a rotated token sent again means two parties hold it. The server
+        // cannot tell the owner from the thief, so every refresh token of that login session is revoked.
         Actor a = registerAndLogin();
+        String otherSession = login(a.email(), PASSWORD).json().path("refreshToken").asText();
         Res first = post(API + "/auth/refresh-token").json(obj("refreshToken", a.refreshToken())).send();
         assertStatus(first, 200);
+
         Res reuse = post(API + "/auth/refresh-token").json(obj("refreshToken", a.refreshToken())).send();
         assertError(reuse, 401);
-        // the newly issued refresh token still works
+
+        // the token issued by the first refresh is revoked too
         Res next = post(API + "/auth/refresh-token")
                 .json(obj("refreshToken", first.json().path("refreshToken").asText())).send();
-        assertStatus(next, 200);
+        assertError(next, 401);
+        // other login sessions of the same user are untouched
+        assertStatus(post(API + "/auth/refresh-token").json(obj("refreshToken", otherSession)).send(), 200);
     }
 
     @Test

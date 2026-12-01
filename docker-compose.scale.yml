@@ -21,6 +21,9 @@ services:
       # Tổng số kết nối CSDL không tăng theo số instance: đặt APP_POOL_SIZE = tổng / số bản sao (mặc định 12 / 3)
       SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: ${APP_POOL_SIZE:-4}
       SHUTDOWN_TIMEOUT: 20s
+      # Tin X-Forwarded-For của Nginx (giới hạn tần suất theo địa chỉ client, ADR-0007). Nginx gọi app từ một địa chỉ
+      # của mạng Docker, không cố định; instance không mở cổng ra ngoài nên chỉ các container trong mạng gọi được tới
+      DIAGRAMIO_HTTP_TRUSTEDPROXIES: 127.0.0.0/8,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
     # Heap tính theo RAM của container (JAVA_TOOL_OPTIONS trong Dockerfile: 75%); không giới hạn thì mỗi bản sao
     # tưởng mình có cả RAM của máy. 2 GB (heap 1,5 GB) mỗi bản sao: phiên b4 cho thấy heap dưới 1 GB không đủ cho cache
     # trong JVM cộng sơ đồ lớn (tới 2 MB) khi có tải, G1 thất bại khi chép đối tượng và phải Full GC (ADR-0006)

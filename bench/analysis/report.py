@@ -28,6 +28,9 @@ LOADGEN_CPU_LIMIT = 0.80      # k6 dùng dưới 80% CPU được cấp
 STEAL_LIMIT_PCT = 5.0
 DROPPED_LIMIT = 0.005         # bỏ dưới 0,5% iteration (thường là lúc k6 đang khởi tạo thêm VU) thì không đáng kể
 WARM_DRIFT_LIMIT = 0.25       # CPU app đầu pha đo cao hơn cuối pha đo quá 25%: JVM chưa ấm
+QA_R1_LIMIT = 0.20            # W5 (B5): p95 của W2 trong lúc bão tăng không quá 20% so với trước bão
+STORM_KINDS = ("stuffing", "spray", "rush")
+STORM_OUTCOMES = ("ok", "rejected", "limited", "busy", "error")
 
 # Bảng màu phân loại theo thứ tự cố định (đã kiểm tra mù màu cho 3 màu đầu), mực chữ và nền biểu đồ
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
@@ -294,12 +297,72 @@ def run_metrics(run: Run) -> dict:
     # resp_304 đếm cả warm-up, nên chia cho tổng request của cả lần chạy (cùng phạm vi)
     m["share_304"] = 100.0 * m["r304"] / total_requests if total_requests else None
 
+    m["storm"] = storm_metrics(run)
+    if m["storm"]:
+        # Vài số chính của W5 thành cột của summary.csv
+        st = m["storm"]
+        m.update(w5_p95_before=st["windows"]["before"]["p95"], w5_p95_during=st["windows"]["during"]["p95"],
+                 w5_p95_after=st["windows"]["after"]["p95"], w5_increase=st["increase"],
+                 w5_rush_ok=st["rush_ok_share"], w5_checked_per_victim=st["checked_per_victim"],
+                 w5_hash_rejected=st.get("hash_rejected"), w5_hash_active_max=st.get("hash_active_max"))
+
     if run.mode == "capacity":
         m["steps"] = capacity_steps(run)
         slo = num(run.config.get("sloP95Ms"), 100.0)
         m["slo_p95"] = slo
         m["capacity"] = capacity_of(m["steps"], slo)
     return m
+
+
+def storm_metrics(run: Run) -> dict | None:
+    """W5 (B5): W2 trước, trong, sau cơn bão đăng nhập; kết quả từng loại đăng nhập của cơn bão; phía server trong
+    lúc bão (CPU app, số phép băm chạy cùng lúc, số lần bulkhead và giới hạn tần suất từ chối)."""
+    cfg = run.config.get("storm")
+    if not cfg:
+        return None
+    st: dict = {"config": cfg, "windows": {}, "kinds": {}}
+    for w in ("before", "during", "after"):
+        d = f"http_req_duration{{phase:measure,window:{w}}}"
+        st["windows"][w] = {"p50": run.value(d, "med"), "p95": run.value(d, "p(95)"), "p99": run.value(d, "p(99)"),
+                            "count": run.value(f"http_reqs{{phase:measure,window:{w}}}", "count", 0) or 0,
+                            "err": run.value(f"http_req_failed{{phase:measure,window:{w}}}", "rate", 0.0) or 0.0}
+    before, during = st["windows"]["before"]["p95"], st["windows"]["during"]["p95"]
+    st["increase"] = during / before - 1 if before and during is not None else None
+    for kind in STORM_KINDS:
+        k = {o: run.value(f"storm_responses{{kind:{kind},outcome:{o}}}", "count", 0) or 0 for o in STORM_OUTCOMES}
+        k["total"] = sum(k[o] for o in STORM_OUTCOMES)
+        k["p95"] = run.value(f"http_req_duration{{phase:storm,kind:{kind}}}", "p(95)")
+        st["kinds"][kind] = k
+    rush = st["kinds"]["rush"]
+    st["rush_ok_share"] = rush["ok"] / rush["total"] if rush["total"] else None
+    st["rush_ok_p95"] = run.value("http_req_duration{phase:storm,kind:rush,status:200}", "p(95)")
+    # Số lần mật khẩu sai thật sự được kiểm tra (401) trên mỗi tài khoản bị dò: QA-R1 muốn chặn sau 5 lần
+    st["checked_per_victim"] = st["kinds"]["spray"]["rejected"] / cfg["victims"] if cfg.get("victims") else None
+    st["dropped"] = run.value("dropped_iterations{scenario:storm}", "count", 0) or 0
+    st["dropped_main"] = run.value("dropped_iterations{scenario:main}", "count", 0) or 0
+    slot = cfg.get("slot") or 10
+    n = -(-run.measure // slot) if run.measure else 0
+    st["slot_s"] = slot
+    st["slots"] = [run.value(f"http_req_duration{{phase:measure,slot:t{k:02d}}}", "p(95)") for k in range(n)]
+    window = run.window
+    if window:
+        at, end = window[0] + cfg["at"], window[0] + cfg["at"] + cfg["duration"]
+        storm_window, before_window = (at, end), (window[0], at)
+        st["cpu_app_before"] = run.proc_mean("cpu_cores", "app", before_window)
+        st["cpu_app_during"] = run.proc_mean("cpu_cores", "app", storm_window)
+        st["sut_busy_during"] = statistics.fmean(
+            [b for b in (run.proc_mean("cpu_busy_pct", f"cpu{c}", storm_window)
+                         for c in str(run.meta.get("sut_cpus", "")).split(",") if c != "") if b is not None] or [0])
+        st["hash_active_mean"] = run.gauge_total("diagramio_password_hashing_active", storm_window)
+        st["hash_active_max"] = run.gauge_total("diagramio_password_hashing_active", storm_window, max)
+        # Lần đăng nhập cuối của cơn bão có thể kết thúc tới 30 giây sau (hết giờ của k6)
+        tail = (at - 5, end + 35)
+        st["hash_rejected"] = run.counter_delta("diagramio_password_hashing_rejected_total", tail)
+        for limit in ("ip-credentials", "login-email"):
+            st[f"limited_{limit}"] = run.counter_delta(
+                "diagramio_rate_limit_total", tail,
+                lambda labels, limit=limit: f"limit={limit}" in labels and "result=rejected" in labels)
+    return st
 
 
 def capacity_steps(run: Run) -> list[dict]:
@@ -364,17 +427,21 @@ def validity(m: dict) -> list[str]:
         issues.append(f"k6 dùng tới {loadgen:.2f} CPU (> {LOADGEN_CPU_LIMIT}): máy tạo tải có thể là nút thắt")
     if m.get("steal") is not None and m["steal"] > STEAL_LIMIT_PCT:
         issues.append(f"steal {m['steal']:.1f}% (máy ảo bị chiếm CPU)")
-    overloaded = (m["mode"] == "fixed" and m.get("rps") and m["target"]
+    # W7 (sự cố) và W5 (bão đăng nhập): quá tải, lỗi, iteration bị bỏ trong lúc có sự cố là kết quả của phép đo (mục
+    # riêng của báo cáo), không phải lỗi bộ đo
+    incident = bool(m.get("incident"))
+    disturbed = incident or bool(m.get("storm"))
+    overloaded = (m["mode"] == "fixed" and not disturbed and m.get("rps") and m["target"]
                   and m["rps"] < SLO_ACHIEVED * m["target"])
     if overloaded:
         # Mức tải cao hơn sức chứa: hệ thống không phục vụ kịp nên k6 phải bỏ iteration. Đây là kết quả
         # (điểm bão hòa) chứ không phải lỗi bộ đo, nhưng độ trễ của lần chạy này không so được với lần khác.
         issues.append(f"vượt sức chứa: chỉ đạt {m['rps']:.0f}/{m['target']:.0f} req/s")
-    elif m["mode"] == "fixed" and m["target"] and m["dropped"] > DROPPED_LIMIT * m["target"] * (m["measure_s"] or 1):
+    elif (m["mode"] == "fixed" and not disturbed and m["target"]
+          and m["dropped"] > DROPPED_LIMIT * m["target"] * (m["measure_s"] or 1)):
         issues.append(f"{m['dropped']:.0f} iteration bị bỏ (thiếu VU sẵn sàng)")
-    # W7: instance bật lại giữa pha đo ấm lại từ đầu, CPU đầu và cuối pha đo không so được; lỗi và 409 trong lúc có sự
-    # cố là kết quả của phép đo (mục sự cố của báo cáo), không phải lỗi bộ đo
-    incident = bool(m.get("incident"))
+    # W7: instance bật lại giữa pha đo ấm lại từ đầu, CPU đầu và cuối pha đo không so được. W5 thì so được: phần ba đầu
+    # là trước bão, phần ba cuối là sau bão
     if (m["mode"] == "fixed" and not incident and m.get("cpu_app_drift") is not None
             and m["cpu_app_drift"] > WARM_DRIFT_LIMIT):
         issues.append(f"CPU app ở phần ba đầu pha đo cao hơn phần ba cuối {100 * m['cpu_app_drift']:.0f}%: "
@@ -391,8 +458,11 @@ def validity(m: dict) -> list[str]:
         issues.append(f"{m['fallbacks']:.0f} thao tác phải đổi sang đọc vì phân vùng của VU không có dữ liệu phù hợp (giảm MAX_VUS hoặc tăng SCALE)")
     if m.get("checkpoints"):
         issues.append(f"{m['checkpoints']:.0f} checkpoint giữa lần đo")
-    if m["mode"] != "capacity" and not incident and m["err"] and m["err"] >= SLO_ERROR_RATE:
+    if m["mode"] != "capacity" and not disturbed and m["err"] and m["err"] >= SLO_ERROR_RATE:
         issues.append(f"lỗi {100 * m['err']:.2f}%")
+    storm = m.get("storm")
+    if storm and storm["windows"]["before"]["err"] >= SLO_ERROR_RATE:
+        issues.append(f"lỗi {100 * storm['windows']['before']['err']:.2f}% ngay trước bão (hệ thống chưa ổn định)")
     return issues
 
 
@@ -768,6 +838,116 @@ def incident_section(session: Path, runs: list[dict], plt, charts_dir: Path) -> 
     return lines
 
 
+# ----------------------------------------------------------------------------- bão đăng nhập (W5, B5)
+
+KIND_NAMES = {"stuffing": "dò từ ít địa chỉ", "spray": "dò ít tài khoản", "rush": "đăng nhập thật"}
+
+
+def chart_storm(plt, out: Path, runs: list[dict], configs: list[str]) -> str:
+    """p95 của W2 theo từng ô thời gian của pha đo (trung vị qua các lần lặp), vùng cơn bão tô nền."""
+    fig, ax = plt.subplots(figsize=(7.5, 4.2))
+    first = runs[0]["storm"]
+    slot = first["slot_s"]
+    at, duration = first["config"]["at"], first["config"]["duration"]
+    ax.axvspan(at, at + duration, color=GRID, alpha=0.6, linewidth=0, label="bão đăng nhập")
+    top, low = 0.0, float("inf")
+    for cfg in configs:
+        ms = [m for m in runs if m["config"] == cfg]
+        if not ms:
+            continue
+        n = max(len(m["storm"]["slots"]) for m in ms)
+        xs, ys = [], []
+        for k in range(n):
+            s = spread([m["storm"]["slots"][k] for m in ms if k < len(m["storm"]["slots"])])
+            if s:
+                xs.append(k * slot + slot / 2)
+                ys.append(s[0])
+        if ys:
+            top, low = max(top, max(ys)), min(low, min(ys))
+            ax.plot(xs, ys, color=color_of(configs, cfg), marker="o", markersize=4, label=cfg)
+    # Thang log khi các cấu hình chênh nhau hơn 10 lần (bão làm hệ thống không có B5 chậm hàng giây), nhãn số thường
+    log_scale = low > 0 and top / low > 10
+    if log_scale:
+        from matplotlib.ticker import FuncFormatter, NullFormatter
+        ax.set_yscale("log")
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+        ax.yaxis.set_minor_formatter(NullFormatter())
+    else:
+        ax.set_ylim(bottom=0)
+    ax.set_xlabel("Giây kể từ đầu pha đo")
+    ax.set_ylabel(f"p95 của W2 mỗi {slot} giây (ms{', thang log' if log_scale else ''})")
+    ax.set_title("W5: p95 của các endpoint khác quanh cơn bão đăng nhập", loc="left")
+    ax.legend(loc="best")
+    name = "storm_w5.png"
+    fig.tight_layout()
+    fig.savefig(out / name, dpi=130)
+    plt.close(fig)
+    return name
+
+
+def storm_section(runs: list[dict], configs: list[str], plt, charts_dir: Path) -> list[str]:
+    cfg0 = runs[0]["storm"]["config"]
+    lines = ["## Bão đăng nhập (W5, B5)", "",
+             f"W2 ở tốc độ cố định, cộng {cfg0['rate']} lần đăng nhập mỗi giây trong {cfg0['duration']} giây, từ giây "
+             f"{cfg0['at']} của pha đo. Cơn bão gồm ba loại client: dò mật khẩu bằng danh sách email lộ ra từ nơi "
+             f"khác từ {cfg0['bots']} địa chỉ ({100 * cfg0['stuffing']:.0f}%, giới hạn theo địa chỉ phải chặn), dò "
+             f"mật khẩu của {cfg0['victims']} tài khoản, mỗi lần từ một địa chỉ khác ({100 * cfg0['spray']:.0f}%, "
+             "giới hạn số lần sai theo email phải chặn), và người dùng thật cùng đăng nhập một lúc, đúng mật khẩu "
+             f"({100 * (1 - cfg0['stuffing'] - cfg0['spray']):.0f}%, chỉ bulkhead của BCrypt giữ CPU lại). "
+             "Trung vị (min–max) qua các lần lặp.", "",
+             f"QA-R1: p95 của các endpoint khác trong lúc bão tăng không quá {100 * QA_R1_LIMIT:.0f}% so với trước "
+             "bão; mỗi tài khoản bị chặn sau 5 lần sai.", "",
+             "| Cấu hình | p95 trước bão (ms) | p95 trong bão (ms) | p95 sau bão (ms) | Tăng trong bão | QA-R1 | "
+             "Lỗi W2 trong bão | Iteration W2 bị bỏ |",
+             "|---|---|---|---|---|---|---|---|"]
+    for cfg in configs:
+        ms = [m for m in runs if m["config"] == cfg]
+        if not ms:
+            continue
+        w = lambda name, key: spread([m["storm"]["windows"][name][key] for m in ms])   # noqa: E731
+        inc = spread([m["storm"]["increase"] for m in ms])
+        verdict = "–" if inc is None else ("đạt" if inc[0] <= QA_R1_LIMIT else "không đạt")
+        inc_text = "–" if inc is None else fmt(tuple(100 * v for v in inc), 0, "%")
+        lines.append(f"| {cfg} | {fmt(w('before', 'p95'))} | {fmt(w('during', 'p95'))} | {fmt(w('after', 'p95'))} | "
+                     f"{inc_text} | {verdict} | {fmt(spread([100 * m['storm']['windows']['during']['err'] for m in ms]), 2, '%')} | "
+                     f"{fmt(spread([m['storm']['dropped_main'] for m in ms]), 0)} |")
+    lines += ["", "Kết quả các lần đăng nhập của cơn bão (tổng mỗi lần chạy, trung vị): 200 thành công, 401 mật khẩu "
+              "đã được kiểm tra (tốn một phép băm), 429 bị giới hạn tần suất chặn trước khi băm, 503 bulkhead đầy "
+              "(chờ quá 1 giây), lỗi là 5xx khác hoặc hết giờ.", "",
+              "| Cấu hình | Loại | Số lần | 200 | 401 | 429 | 503 | Lỗi | p95 (ms) |",
+              "|---|---|---|---|---|---|---|---|---|"]
+    for cfg in configs:
+        ms = [m for m in runs if m["config"] == cfg]
+        for kind in STORM_KINDS:
+            if not ms:
+                continue
+            k = lambda key: spread([m["storm"]["kinds"][kind][key] for m in ms])   # noqa: E731
+            lines.append(f"| {cfg} | {KIND_NAMES[kind]} | {fmt(k('total'), 0)} | {fmt(k('ok'), 0)} | "
+                         f"{fmt(k('rejected'), 0)} | {fmt(k('limited'), 0)} | {fmt(k('busy'), 0)} | "
+                         f"{fmt(k('error'), 0)} | {fmt(k('p95'))} |")
+    lines += ["", "| Cấu hình | Lần sai được kiểm tra mỗi tài khoản bị dò | Đăng nhập thật thành công | "
+              "p95 đăng nhập thật thành công (ms) | CPU app trước/trong bão | Phép băm cùng lúc (tb/max) | "
+              "503 của bulkhead | 429 theo địa chỉ / theo email | Đăng nhập bị bỏ (thiếu VU) |",
+              "|---|---|---|---|---|---|---|---|---|"]
+    for cfg in configs:
+        ms = [m for m in runs if m["config"] == cfg]
+        if not ms:
+            continue
+        g = lambda key: spread([m["storm"].get(key) for m in ms])   # noqa: E731
+        med = lambda key: (g(key) or (None,))[0]   # noqa: E731
+        ok_share = g("rush_ok_share")
+        lines.append(f"| {cfg} | {fmt(g('checked_per_victim'), 1)} | "
+                     f"{'–' if ok_share is None else fmt(tuple(100 * v for v in ok_share), 0, '%')} | "
+                     f"{fmt(g('rush_ok_p95'))} | {fmt(med('cpu_app_before'), 2)} / {fmt(med('cpu_app_during'), 2)} | "
+                     f"{fmt(med('hash_active_mean'), 1)} / {fmt(med('hash_active_max'), 0)} | "
+                     f"{fmt(g('hash_rejected'), 0)} | {fmt(med('limited_ip-credentials'), 0)} / "
+                     f"{fmt(med('limited_login-email'), 0)} | {fmt(g('dropped'), 0)} |")
+    lines.append("")
+    if plt:
+        lines += [f"![W5](charts/{chart_storm(plt, charts_dir, runs, configs)})", ""]
+    return lines
+
+
 # ----------------------------------------------------------------------------- báo cáo
 
 def env_summary(session: Path) -> list[str]:
@@ -972,6 +1152,10 @@ def write_report(session: Path, metrics: list[dict]) -> Path:
     if incident_runs:
         lines += incident_section(session, incident_runs, plt, charts_dir)
 
+    storm_runs = [m for m in usable if m.get("storm")]
+    if storm_runs:
+        lines += storm_section(storm_runs, configs, plt, charts_dir)
+
     profiled = [m for m in metrics if m["profiled"]]
     if profiled:
         lines += ["## Flame graph CPU", "", "Lấy ở giữa pha đo, lần chạy riêng không tính vào số liệu ở trên.", ""]
@@ -1012,7 +1196,9 @@ def write_summary_csv(session: Path, metrics: list[dict]) -> Path:
               "loadgen_max", "steal", "sut_busy",
               "srv_mean", "srv_p95", "hikari_active", "hikari_pending_max", "tomcat_busy", "tomcat_busy_max",
               "gc_ms_per_s", "heap_max_mb", "hit_l1", "hit_l2", "hit_token", "sql_per_req", "commits_per_req", "blocks_per_req", "toast_per_req",
-              "db_ms_per_req", "checkpoints", "cpu_app_drift", "l2_errors"]
+              "db_ms_per_req", "checkpoints", "cpu_app_drift", "l2_errors",
+              "w5_p95_before", "w5_p95_during", "w5_p95_after", "w5_increase", "w5_rush_ok", "w5_checked_per_victim",
+              "w5_hash_rejected", "w5_hash_active_max"]
     path = session / "summary.csv"
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")

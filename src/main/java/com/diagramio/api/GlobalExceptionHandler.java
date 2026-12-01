@@ -7,8 +7,10 @@ import com.diagramio.domain.exception.ForbiddenException;
 import com.diagramio.domain.exception.InvalidInputException;
 import com.diagramio.domain.exception.NotFoundException;
 import com.diagramio.domain.exception.ServiceUnavailableException;
+import com.diagramio.domain.exception.TooManyRequestsException;
 import com.diagramio.domain.exception.UnauthorizedException;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -37,6 +39,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(DomainException.class)
     public ResponseEntity<ErrorResponse> handleDomain(DomainException ex, HttpServletRequest request) {
         HttpStatus status = statusOf(ex);
+        if (ex instanceof TooManyRequestsException tooMany) {
+            // Vượt giới hạn tần suất: báo client chờ đúng tới khi có lượt mới (giây, làm tròn lên)
+            return ResponseEntity.status(status)
+                    .header(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds(tooMany.retryAfter())))
+                    .body(body(status, ex.getMessage(), request));
+        }
         if (status == HttpStatus.SERVICE_UNAVAILABLE) {
             // Sự cố tạm thời: báo client thử lại sau 1 giây
             return ResponseEntity.status(status).header(HttpHeaders.RETRY_AFTER, "1")
@@ -120,7 +128,16 @@ public class GlobalExceptionHandler {
         if (ex instanceof ServiceUnavailableException) {
             return HttpStatus.SERVICE_UNAVAILABLE;
         }
+        if (ex instanceof TooManyRequestsException) {
+            return HttpStatus.TOO_MANY_REQUESTS;
+        }
         return HttpStatus.INTERNAL_SERVER_ERROR;
+    }
+
+    /** Giá trị header {@code Retry-After}: số giây nguyên, làm tròn lên, ít nhất 1. */
+    public static long retryAfterSeconds(Duration retryAfter) {
+        long millis = retryAfter == null ? 0 : retryAfter.toMillis();
+        return Math.max(1, (millis + 999) / 1000);
     }
 
     private ResponseEntity<ErrorResponse> build(HttpStatus status, String message, HttpServletRequest request) {

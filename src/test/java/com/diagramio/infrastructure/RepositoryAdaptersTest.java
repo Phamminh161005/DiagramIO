@@ -98,7 +98,8 @@ class RepositoryAdaptersTest {
     @Test
     void savesFindsAndRevokesRefreshToken() {
         Instant expiresAt = Instant.now().plus(7, ChronoUnit.DAYS).truncatedTo(ChronoUnit.MICROS);
-        RefreshToken token = new RefreshToken(UUID.randomUUID(), SAMPLE_USER_ID, "a".repeat(64), expiresAt, false);
+        RefreshToken token = new RefreshToken(UUID.randomUUID(), SAMPLE_USER_ID, "a".repeat(64), UUID.randomUUID(),
+                expiresAt, false);
 
         refreshTokens.insert(token);
         assertThat(refreshTokens.findByTokenHash("a".repeat(64))).contains(token);
@@ -110,5 +111,30 @@ class RepositoryAdaptersTest {
         assertThat(refreshTokens.revoke(token.id())).isFalse();
         assertThat(refreshTokens.revoke(UUID.randomUUID())).isFalse();
         assertThat(refreshTokens.findByTokenHash("b".repeat(64))).isEmpty();
+    }
+
+    @Test
+    void revokesOnlyActiveTokensOfOneFamily() {
+        Instant expiresAt = Instant.now().plus(7, ChronoUnit.DAYS).truncatedTo(ChronoUnit.MICROS);
+        UUID family = UUID.randomUUID();
+        RefreshToken used = new RefreshToken(UUID.randomUUID(), SAMPLE_USER_ID, "c".repeat(64), family, expiresAt,
+                false);
+        RefreshToken latest = new RefreshToken(UUID.randomUUID(), SAMPLE_USER_ID, "d".repeat(64), family, expiresAt,
+                false);
+        RefreshToken otherSession = new RefreshToken(UUID.randomUUID(), SAMPLE_USER_ID, "e".repeat(64),
+                UUID.randomUUID(), expiresAt, false);
+        refreshTokens.insert(used);
+        refreshTokens.insert(latest);
+        refreshTokens.insert(otherSession);
+        refreshTokens.revoke(used.id());
+
+        // Chỉ đếm token còn dùng được (token đã thu hồi không bị ghi lại), và không đụng tới họ khác
+        assertThat(refreshTokens.revokeFamily(family)).isEqualTo(1);
+        assertThat(refreshTokens.findByTokenHash("d".repeat(64)))
+                .hasValueSatisfying(t -> assertThat(t.revoked()).isTrue());
+        assertThat(refreshTokens.findByTokenHash("e".repeat(64)))
+                .hasValueSatisfying(t -> assertThat(t.revoked()).isFalse());
+        assertThat(refreshTokens.revokeFamily(family)).isZero();
+        assertThat(refreshTokens.revokeFamily(UUID.randomUUID())).isZero();
     }
 }

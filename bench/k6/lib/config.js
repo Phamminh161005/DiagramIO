@@ -26,6 +26,8 @@ function float(name, fallback) {
 }
 
 export const BASE_URL = (__ENV.BASE_URL || 'http://127.0.0.1:8080').replace(/\/$/, '');
+// Mật khẩu của mọi user trong dữ liệu đo (bench/seed/gen.py)
+export const PASSWORD = __ENV.PASSWORD || 'uet123456';
 export const API = `${BASE_URL}/api/v1`;
 export const FIXTURES = __ENV.FIXTURES || '/kaggle/tmp/dataset/fixtures';
 export const OUT = __ENV.OUT || 'k6-summary.json';
@@ -59,11 +61,44 @@ export const W1_PAYLOAD = __ENV.W1_PAYLOAD || 'tiny';
 
 export const RAMP_FROM = int('RAMP_FROM', 50);    // fixed với WARMUP_RAMP > 0: tốc độ lúc bắt đầu tăng
 
+// Máy tạo tải giả lập nhiều client bằng header này (B5); app chỉ đọc nó khi được cấu hình (bench/kaggle/app-bench.yml)
+export const CLIENT_IP_HEADER = __ENV.CLIENT_IP_HEADER || 'X-Bench-Client-Ip';
+
+// W5 (B5): bão đăng nhập chạy cùng W2, giữa pha đo (bench/k6/lib/storm.js). STORM_RATE = 0: không có bão
+export const STORM_RATE = int('STORM_RATE', 0);              // lần đăng nhập mỗi giây
+export const STORM_AT = int('STORM_AT', 60);                 // giây kể từ đầu pha đo
+export const STORM_DURATION = int('STORM_DURATION', 60);
+export const STORM_STUFFING = float('STORM_STUFFING', 0.4);  // phần dò mật khẩu từ ít địa chỉ
+export const STORM_SPRAY = float('STORM_SPRAY', 0.3);        // phần dò mật khẩu của ít tài khoản; còn lại: đăng nhập thật
+export const STORM_VICTIMS = int('STORM_VICTIMS', 20);       // số tài khoản bị dò (spray)
+export const STORM_BOTS = int('STORM_BOTS', 4);              // số địa chỉ của phần stuffing
+export const STORM_ADDRESSES = int('STORM_ADDRESSES', 3000); // số địa chỉ của phần spray
+export const STORM_MAX_VUS = int('STORM_MAX_VUS', 400);
+export const STORM_KINDS = ['stuffing', 'spray', 'rush'];
+// Kết quả mỗi lần đăng nhập của bão: 200, 401 (mật khẩu đã được kiểm tra), 429, 503, còn lại (5xx, 502, hết giờ)
+export const STORM_OUTCOMES = ['ok', 'rejected', 'limited', 'busy', 'error'];
+// W5 chia pha đo thành các ô SLOT giây để vẽ p95 theo thời gian quanh cơn bão
+export const SLOT = 10;
+
 if (['closed', 'fixed', 'capacity'].indexOf(MODE) < 0) {
   throw new Error(`MODE phải là closed, fixed hoặc capacity, nhận được "${MODE}"`);
 }
 if (WARMUP_RAMP < 0 || WARMUP_RAMP > WARMUP) {
   throw new Error(`WARMUP_RAMP phải trong khoảng 0..WARMUP (${WARMUP}), nhận được ${WARMUP_RAMP}`);
+}
+if (STORM_RATE > 0) {
+  if (MODE !== 'fixed') {
+    throw new Error(`bão đăng nhập (STORM_RATE) chỉ chạy với MODE=fixed, nhận được "${MODE}"`);
+  }
+  if (STORM_AT < 0 || STORM_DURATION <= 0 || STORM_AT + STORM_DURATION > MEASURE) {
+    throw new Error(`bão phải nằm trong pha đo: STORM_AT ${STORM_AT} + STORM_DURATION ${STORM_DURATION} > MEASURE ${MEASURE}`);
+  }
+  if (STORM_STUFFING < 0 || STORM_SPRAY < 0 || STORM_STUFFING + STORM_SPRAY > 1) {
+    throw new Error(`STORM_STUFFING + STORM_SPRAY phải trong khoảng 0..1, nhận được ${STORM_STUFFING} + ${STORM_SPRAY}`);
+  }
+  if (STORM_VICTIMS < 1 || STORM_BOTS < 1 || STORM_ADDRESSES < 1) {
+    throw new Error('STORM_VICTIMS, STORM_BOTS, STORM_ADDRESSES phải lớn hơn 0');
+  }
 }
 
 /** Cấu hình đã dùng, ghi kèm kết quả để mỗi lần chạy tự mô tả được. */
@@ -73,5 +108,9 @@ export const RUN_CONFIG = {
   rateStart: RATE_START, rateStep: RATE_STEP, rateMax: RATE_MAX, step: STEP, settle: SETTLE,
   maxVus: MAX_VUS, preVus: PRE_VUS, sloP95Ms: SLO_P95_MS, abortP95Ms: ABORT_P95_MS,
   abortErrorRate: ABORT_ERROR_RATE, zipfS: ZIPF_S, sizeClass: SIZE_CLASS, pageSize: PAGE_SIZE,
-  w1Payload: W1_PAYLOAD,
+  w1Payload: W1_PAYLOAD, clientIpHeader: CLIENT_IP_HEADER,
+  storm: STORM_RATE > 0 ? {
+    rate: STORM_RATE, at: STORM_AT, duration: STORM_DURATION, stuffing: STORM_STUFFING, spray: STORM_SPRAY,
+    victims: STORM_VICTIMS, bots: STORM_BOTS, addresses: STORM_ADDRESSES, maxVus: STORM_MAX_VUS, slot: SLOT,
+  } : null,
 };

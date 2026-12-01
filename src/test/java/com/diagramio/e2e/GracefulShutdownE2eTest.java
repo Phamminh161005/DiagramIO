@@ -180,7 +180,9 @@ class GracefulShutdownE2eTest {
                 "--spring.data.redis.host=" + redis.getHost(),
                 "--spring.data.redis.port=" + redis.getMappedPort(6379),
                 "--diagramio.cache.mode=two-level",
-                "--diagramio.cache.monitor-interval=100ms"));
+                "--diagramio.cache.monitor-interval=100ms",
+                // Mọi request đến từ 127.0.0.1 (B5): giới hạn theo địa chỉ đặt cao như khi đo
+                "--diagramio.rate-limit.credentials-per-ip.capacity=1000000"));
         args.addAll(List.of(extra));
         return new SpringApplicationBuilder(DiagramioApplication.class).run(args.toArray(String[]::new));
     }

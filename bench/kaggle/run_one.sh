@@ -4,9 +4,10 @@
 #   bash bench/kaggle/run_one.sh --config C0 --jar <app.jar> --workload w2 --mode fixed --level 500 \
 #        --rep 1 --session <thư mục phiên> [--profile]
 #
-#   --workload  w1 | w2 | w3 (W3 = kịch bản W2 chỉ trên sơ đồ lớn) | w7 | w7r (B4: W2 qua nhiều instance; w7 giết
-#               instance 1 bằng kill -9 ở 1/3 pha đo và bật lại ở 2/3; w7r khởi động lại cuốn chiếu từng instance,
-#               Nginx thôi gửi tới instance trước khi nó tắt êm)
+#   --workload  w1 | w2 | w3 (W3 = kịch bản W2 chỉ trên sơ đồ lớn) | w5 (B5: W2 cộng bão đăng nhập STORM_RATE lần/giây,
+#               mặc định 100, trong STORM_DURATION giây từ giây STORM_AT của pha đo; bench/k6/lib/storm.js) | w7 | w7r
+#               (B4: W2 qua nhiều instance; w7 giết instance 1 bằng kill -9 ở 1/3 pha đo và bật lại ở 2/3; w7r khởi
+#               động lại cuốn chiếu từng instance, Nginx thôi gửi tới instance trước khi nó tắt êm)
 #   --mode      closed (level = số VU) | fixed (level = request/giây) | capacity (level bỏ qua; bậc tải lấy từ
 #               RATE_START, RATE_STEP, RATE_MAX, STEP)
 #   --instances số instance sau Nginx (B4); 0 (mặc định) là một app nghe thẳng APP_PORT như trước
@@ -50,12 +51,16 @@ case "$workload" in
   w1) script=w1.js ;;
   w2) script=w2.js ;;
   w3) script=w2.js; k6_env+=(-e SIZE_CLASS=L) ;;
+  w5) script=w2.js; k6_env+=(-e "STORM_RATE=${STORM_RATE:-100}") ;;
   w7) script=w2.js; incident='kill' ;;
   w7r) script=w2.js; incident='rolling' ;;
   *) die "workload chưa hỗ trợ: $workload" ;;
 esac
 if [ -n "$incident" ] && [ "$instances" -lt 2 ]; then
   die "$workload cần ít nhất 2 instance (--instances)"
+fi
+if [ "$workload" = w5 ] && [ "$mode" != fixed ]; then
+  die "w5 chỉ chạy với --mode fixed (W2 ở tốc độ cố định cộng cơn bão)"
 fi
 case "$mode" in
   closed) [ -n "$level" ] || die "closed cần --level (số VU)"; k6_env+=(-e "VUS=$level") ;;
@@ -64,7 +69,8 @@ case "$mode" in
   *) die "mode không hợp lệ: $mode" ;;
 esac
 for name in WARMUP_RAMP RAMP_FROM RATE_START RATE_STEP RATE_MAX STEP SETTLE MAX_VUS PRE_VUS ABORT_P95_MS \
-            ABORT_ERROR_RATE ZIPF_S MIX PAGE_SIZE W1_PAYLOAD PASSWORD; do
+            ABORT_ERROR_RATE ZIPF_S MIX PAGE_SIZE W1_PAYLOAD PASSWORD CLIENT_IP_HEADER STORM_AT STORM_DURATION \
+            STORM_STUFFING STORM_SPRAY STORM_VICTIMS STORM_BOTS STORM_ADDRESSES STORM_MAX_VUS; do
   if [ -n "${!name:-}" ]; then
     k6_env+=(-e "$name=${!name}")
   fi

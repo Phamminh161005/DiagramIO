@@ -5,9 +5,10 @@
 // Kịch bản Locust gốc của pha 1 nằm trong notebook Kaggle và không có trong repo; chuỗi request ở đây dựng lại
 // theo README. Data gửi khi sửa là mẫu "tiny" (~1 KB) vì pha 1 không ghi lại kích thước (đổi bằng W1_PAYLOAD).
 import exec from 'k6/execution';
+import { sleep } from 'k6';
 import { W1_PAYLOAD } from './lib/config.js';
 import { fixture, payloads, uniform } from './lib/data.js';
-import { call, PASSWORD } from './lib/api.js';
+import { call, PASSWORD, retryAfter } from './lib/api.js';
 import { buildOptions, summary } from './lib/run.js';
 
 const OPS = ['login', 'create', 'put', 'snapshot', 'restore', 'share_create', 'share_open'];
@@ -26,7 +27,13 @@ export default function () {
     const user = users[(exec.vu.idInTest - 1) % users.length];
     const res = call('POST', '/auth/login', '/auth/login', {
       op: 'login', body: JSON.stringify({ email: user.email, password: PASSWORD }), readBody: true,
+      client: `w1-${exec.vu.idInTest}`,
     });
+    if (res.status === 429 || res.status === 503) {
+      // B5: bị giới hạn hoặc bulkhead của BCrypt đầy (nhiều VU cùng đăng nhập lúc bắt đầu): chờ rồi thử lại
+      sleep(retryAfter(res));
+      return;
+    }
     if (res.status !== 200) {
       return;
     }

@@ -16,7 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.diagramio.api.GlobalExceptionHandler;
-import com.diagramio.config.SecurityConfig;
+import com.diagramio.api.WebSliceTestConfig;
 import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.access.ShareRole;
 import com.diagramio.domain.diagram.Diagram;
@@ -44,7 +44,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(DiagramController.class)
-@Import({SecurityConfig.class, GlobalExceptionHandler.class})
+@Import({WebSliceTestConfig.class, GlobalExceptionHandler.class})
 class DiagramControllerTest {
 
     private static final UUID USER_ID = UUID.randomUUID();

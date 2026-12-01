@@ -27,6 +27,9 @@ public class RefreshTokenEntity implements Persistable<UUID> {
     @Column(name = "token_hash", nullable = false, unique = true, length = 64)
     private String tokenHash;
 
+    @Column(name = "family_id", nullable = false)
+    private UUID familyId;
+
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
@@ -45,6 +48,7 @@ public class RefreshTokenEntity implements Persistable<UUID> {
         entity.id = token.id();
         entity.userId = token.userId();
         entity.tokenHash = token.tokenHash();
+        entity.familyId = token.familyId();
         entity.expiresAt = token.expiresAt();
         entity.revoked = token.revoked();
         return entity;
@@ -67,6 +71,6 @@ public class RefreshTokenEntity implements Persistable<UUID> {
     }
 
     RefreshToken toDomain() {
-        return new RefreshToken(id, userId, tokenHash, expiresAt, revoked);
+        return new RefreshToken(id, userId, tokenHash, familyId, expiresAt, revoked);
     }
 }

@@ -74,7 +74,9 @@ class TwoInstanceCacheE2eTest {
                 "--spring.data.redis.host=" + redis.getHost(),
                 "--spring.data.redis.port=" + redis.getMappedPort(6379),
                 "--diagramio.cache.mode=two-level",
-                "--diagramio.cache.monitor-interval=100ms");
+                "--diagramio.cache.monitor-interval=100ms",
+                // Mọi request đến từ 127.0.0.1, giới hạn trên Redis chung cho hai instance (B5): đặt cao như khi đo
+                "--diagramio.rate-limit.credentials-per-ip.capacity=1000000");
     }
 
     private static int port(ConfigurableApplicationContext context) {

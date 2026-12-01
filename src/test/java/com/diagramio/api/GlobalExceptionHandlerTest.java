@@ -1,5 +1,6 @@
 package com.diagramio.api;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -10,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.diagramio.domain.exception.ConflictException;
 import com.diagramio.domain.exception.NotFoundException;
 import com.diagramio.domain.exception.ServiceUnavailableException;
+import com.diagramio.domain.exception.TooManyRequestsException;
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
@@ -40,6 +43,12 @@ class GlobalExceptionHandlerTest {
             throw new ServiceUnavailableException("Share links cannot be changed right now, please retry");
         }
 
+        @GetMapping("/too-many")
+        void tooMany() {
+            throw new TooManyRequestsException("Too many failed login attempts for this account, try again later",
+                    Duration.ofMillis(179_001));
+        }
+
         @GetMapping("/duplicate")
         void duplicate() {
             throw new DataIntegrityViolationException("duplicate key value violates unique constraint \"users_email_key\"");
@@ -67,6 +76,27 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.error").value("Service Unavailable"))
                 .andExpect(jsonPath("$.message").value("Share links cannot be changed right now, please retry"))
                 .andExpect(jsonPath("$.path").value("/unavailable"));
+    }
+
+    @Test
+    void tooManyRequestsBecomes429WithRetryAfterInWholeSecondsRoundedUp() throws Exception {
+        mockMvc.perform(get("/too-many"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "180"))
+                .andExpect(jsonPath("$.status").value(429))
+                .andExpect(jsonPath("$.error").value("Too Many Requests"))
+                .andExpect(jsonPath("$.message")
+                        .value("Too many failed login attempts for this account, try again later"))
+                .andExpect(jsonPath("$.path").value("/too-many"));
+    }
+
+    @Test
+    void retryAfterIsAtLeastOneSecond() {
+        // Chờ dưới một giây vẫn báo 1: Retry-After 0 khiến client gửi lại ngay và bị chặn tiếp
+        assertThat(GlobalExceptionHandler.retryAfterSeconds(Duration.ofNanos(1))).isEqualTo(1);
+        assertThat(GlobalExceptionHandler.retryAfterSeconds(Duration.ZERO)).isEqualTo(1);
+        assertThat(GlobalExceptionHandler.retryAfterSeconds(Duration.ofSeconds(3))).isEqualTo(3);
+        assertThat(GlobalExceptionHandler.retryAfterSeconds(Duration.ofMillis(3001))).isEqualTo(4);
     }
 
     @Test

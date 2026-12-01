@@ -35,7 +35,12 @@ import org.testcontainers.containers.PostgreSQLContainer;
  * turns it back on so the app runs as in production, including the Prometheus registry on the
  * management port (random in tests, see {@code LocalManagementPort}).
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        // Mọi request của bộ E2E đến từ 127.0.0.1: giới hạn theo địa chỉ client (B5) đặt cao như khi đo hiệu năng, để
+        // các bước đăng ký, đăng nhập của fixture không bị chặn. Giới hạn số lần sai theo email giữ như thật.
+        // RateLimitE2eTest kiểm tra giới hạn theo địa chỉ với giới hạn thấp.
+        "diagramio.rate-limit.credentials-per-ip.capacity=1000000",
+        "diagramio.rate-limit.refresh-per-ip.capacity=1000000"})
 @AutoConfigureObservability(tracing = false)
 public abstract class E2eTestBase {
 

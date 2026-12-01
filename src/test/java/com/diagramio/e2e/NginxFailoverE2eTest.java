@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.diagramio.DiagramioApplication;
 import com.diagramio.TestDatabase;
+import com.diagramio.infrastructure.cache.DiagramCache;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -57,6 +58,7 @@ class NginxFailoverE2eTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String APP_HOST = "diagramio-host";
+    private static final int REFRESH_LIMIT = 3;
     private static final HttpClient HTTP = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(5)).build();
 
@@ -161,12 +163,45 @@ class NginxFailoverE2eTest {
     }
 
     /**
+     * Giới hạn tần suất theo địa chỉ client (B5, ADR-0007) sau Nginx: app phải thấy đúng địa chỉ Nginx thấy, dù client
+     * tự gửi {@code X-Forwarded-For} hay {@code Forwarded} với địa chỉ khác mỗi lần. Nginx nối thêm vào
+     * {@code X-Forwarded-For} thay vì ghi đè, hay chuyển tiếp {@code Forwarded}, là mỗi request mang một "địa chỉ" mới
+     * và không bao giờ bị chặn. Hai instance dùng chung bucket trên Redis, nên request nào tới instance nào cũng được
+     * đếm chung.
+     */
+    @Test
+    @Order(2)
+    void clientsCannotPickTheirAddressThroughNginx() throws Exception {
+        // Trước heartbeat đầu tiên với Redis, mỗi instance đếm riêng trong JVM (ADR-0007)
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!(a.getBean(DiagramCache.class).remoteUp() && b.getBean(DiagramCache.class).remoteUp())) {
+            assertThat(System.nanoTime()).as("Redis usable by both instances").isLessThan(deadline);
+            Thread.sleep(50);
+        }
+        for (int i = 0; i < REFRESH_LIMIT; i++) {
+            HttpResponse<String> refresh = sendWithHeaders("POST", "/auth/refresh-token", obj("refreshToken", "bogus"),
+                    "X-Forwarded-For", "203.0.113." + i, "Forwarded", "for=198.51.100." + i);
+            assertThat(refresh.statusCode()).as(refresh.body()).isEqualTo(401);
+        }
+
+        HttpResponse<String> blocked = sendWithHeaders("POST", "/auth/refresh-token", obj("refreshToken", "bogus"),
+                "X-Forwarded-For", "203.0.113.99", "Forwarded", "for=198.51.100.99");
+
+        assertThat(blocked.statusCode()).as(blocked.body()).isEqualTo(429);
+        assertThat(blocked.headers().firstValue("Retry-After")).hasValueSatisfying(
+                seconds -> assertThat(Long.parseLong(seconds)).isBetween(1L, 1200L));
+        JsonNode error = JSON.readTree(blocked.body());
+        assertThat(error.path("status").asInt()).isEqualTo(429);
+        assertThat(error.path("path").asText()).isEqualTo("/api/v1/auth/refresh-token");
+    }
+
+    /**
      * Body app nhận được (tới 4 MB) phải nằm trong bộ nhớ của Nginx. Body ghi ra file tạm được gửi cho app bằng một lần
      * ghi riêng sau phần header, và lần ghi đó chờ thêm 40 ms (Nagle gặp delayed ACK của app): phiên b4 đo được 17-20%
      * số PUT chậm thêm đúng 40 ms (ADR-0006). Nginx ghi một cảnh báo mỗi khi dùng file tạm cho body.
      */
     @Test
-    @Order(2)
+    @Order(3)
     void requestBodiesTheAppAcceptsStayInNginxMemory() throws Exception {
         String token = login();
         String id = createDiagram(token);
@@ -179,7 +214,7 @@ class NginxFailoverE2eTest {
     }
 
     @Test
-    @Order(3)
+    @Order(4)
     void oversizedBodiesGetJsonErrorsFromTheAppOrFromNginx() throws Exception {
         String token = login();
         String id = createDiagram(token);
@@ -206,7 +241,7 @@ class NginxFailoverE2eTest {
      * reset khi cổng đóng, sau khi Nginx đã gửi request (đo được khoảng một lần trong vài lần tắt, ADR-0006).
      */
     @Test
-    @Order(4)
+    @Order(5)
     void drainingAnInstanceInNginxThenStoppingItUnderLoadLosesNoRequest() throws Exception {
         AtomicBoolean running = new AtomicBoolean(true);
         Map<String, AtomicInteger> outcomes = new ConcurrentHashMap<>();
@@ -247,7 +282,7 @@ class NginxFailoverE2eTest {
     }
 
     @Test
-    @Order(5)
+    @Order(6)
     void withNoInstanceLeftNginxAnswersWithTheJsonErrorOfTheApi() throws Exception {
         String token = login();
         b.close();
@@ -334,7 +369,14 @@ class NginxFailoverE2eTest {
                 "--spring.data.redis.host=" + redis.getHost(),
                 "--spring.data.redis.port=" + redis.getMappedPort(6379),
                 "--diagramio.cache.mode=two-level",
-                "--diagramio.cache.monitor-interval=100ms");
+                "--diagramio.cache.monitor-interval=100ms",
+                // Nginx trong container gọi app từ một địa chỉ của mạng Docker, như docker-compose.scale.yml
+                "--diagramio.http.trusted-proxies=127.0.0.0/8,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+                // Mọi request đi qua Nginx từ cùng một máy: đăng ký, đăng nhập không bị giới hạn theo địa chỉ; refresh
+                // token thì có, thấp, cho clientsCannotPickTheirAddressThroughNginx (không test nào khác dùng refresh)
+                "--diagramio.rate-limit.credentials-per-ip.capacity=1000000",
+                "--diagramio.rate-limit.refresh-per-ip.capacity=" + REFRESH_LIMIT,
+                "--diagramio.rate-limit.refresh-per-ip.period=1h");
     }
 
     private static int port(ConfigurableApplicationContext context) {
@@ -369,6 +411,19 @@ class NginxFailoverE2eTest {
     private static String bigUpdate(int bytes) {
         return "{\"title\":\"Big\",\"diagramType\":\"UML\",\"version\":1,\"isPublic\":false,"
                 + "\"data\":{\"nodes\":[{\"id\":\"n1\",\"label\":\"" + "x".repeat(bytes) + "\"}],\"edges\":[]}}";
+    }
+
+    /** Request JSON không đăng nhập, kèm các header {@code name, value, name, value...}. */
+    private static HttpResponse<String> sendWithHeaders(String method, String path, Object body, String... headers)
+            throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base + "/api/v1" + path))
+                .timeout(Duration.ofSeconds(20))
+                .header("Content-Type", "application/json")
+                .method(method, HttpRequest.BodyPublishers.ofString(body.toString()));
+        for (int i = 0; i < headers.length; i += 2) {
+            builder.header(headers[i], headers[i + 1]);
+        }
+        return HTTP.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private static HttpResponse<String> send(String method, String path, String token, Object body) throws Exception {

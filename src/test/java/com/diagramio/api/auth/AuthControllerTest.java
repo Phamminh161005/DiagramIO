@@ -6,19 +6,23 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.diagramio.config.SecurityConfig;
+import com.diagramio.api.WebSliceTestConfig;
 import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.access.ShareRole;
 import com.diagramio.domain.auth.AuthService;
 import com.diagramio.domain.auth.AuthTokens;
 import com.diagramio.domain.exception.ConflictException;
+import com.diagramio.domain.exception.ServiceUnavailableException;
+import com.diagramio.domain.exception.TooManyRequestsException;
 import com.diagramio.domain.exception.UnauthorizedException;
 import com.diagramio.domain.user.User;
 import com.diagramio.domain.share.ShareService;
 import com.diagramio.infrastructure.security.JwtTokenProvider;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -34,7 +38,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 @WebMvcTest(AuthController.class)
-@Import(SecurityConfig.class)
+@Import(WebSliceTestConfig.class)
 class AuthControllerTest {
 
     private static final UUID USER_ID = UUID.randomUUID();
@@ -129,6 +133,29 @@ class AuthControllerTest {
         mockMvc.perform(json(post("/api/v1/auth/login"), "{\"email\":\"uet@gmail.com\",\"password\":\"wrong\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.message").value("Invalid email or password"));
+    }
+
+    @Test
+    void loginBlockedForTheEmailReturns429WithRetryAfter() throws Exception {
+        when(authService.login(any(), any())).thenThrow(new TooManyRequestsException(
+                "Too many failed login attempts for this account, try again later", Duration.ofSeconds(179)));
+
+        mockMvc.perform(json(post("/api/v1/auth/login"), "{\"email\":\"uet@gmail.com\",\"password\":\"x\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "179"))
+                .andExpect(jsonPath("$.status").value(429))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/login"));
+    }
+
+    @Test
+    void loginWhileTooManyHashesRunReturns503WithRetryAfter() throws Exception {
+        when(authService.login(any(), any())).thenThrow(
+                new ServiceUnavailableException("Too many sign-in requests are being processed, please retry"));
+
+        mockMvc.perform(json(post("/api/v1/auth/login"), "{\"email\":\"uet@gmail.com\",\"password\":\"x\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Retry-After", "1"))
+                .andExpect(jsonPath("$.status").value(503));
     }
 
     @Test

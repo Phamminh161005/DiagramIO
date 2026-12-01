@@ -28,8 +28,11 @@ spring:
         enabled: false
 
 server:
-  # Sau proxy/load balancer: dùng X-Forwarded-Host/Proto để ghép đúng địa chỉ bên ngoài (vd. shareUrl)
-  forward-headers-strategy: framework
+  # Header chuyển tiếp (X-Forwarded-*, Forwarded) do TrustedProxyHeaderFilter xử lý, chỉ tin khi request đến từ
+  # diagramio.http.trusted-proxies (B5, ADR-0007). "framework" tin mọi request: client tự đặt X-Forwarded-For là tự
+  # đổi được địa chỉ của mình, vượt qua giới hạn tần suất theo IP. Đặt rõ "none" để Spring Boot cũng không tự bật
+  # RemoteIpValve của Tomcat khi nhận ra nền tảng cloud (Kubernetes...).
+  forward-headers-strategy: none
   # SIGTERM: ngừng nhận kết nối mới, readiness chuyển sang REFUSING_TRAFFIC, chờ request đang chạy xong rồi mới dừng
   shutdown: graceful
   tomcat:
@@ -88,6 +91,32 @@ springdoc:
 diagramio:
   cache:
     mode: local
+  http:
+    # Proxy được tin header chuyển tiếp (địa chỉ hoặc dải CIDR, phân tách bằng dấu phẩy); ghi đè bằng
+    # DIAGRAMIO_HTTP_TRUSTEDPROXIES. Nginx của docker-compose.scale.yml ở trong mạng Docker nên file đó thêm các dải
+    # địa chỉ riêng.
+    trusted-proxies: 127.0.0.0/8,::1
+  # Giới hạn tần suất (B5, ADR-0007): token bucket, capacity lần, đầy lại sau period. Theo địa chỉ client với đăng nhập
+  # và đăng ký (chung một bucket: mỗi lần một phép băm BCrypt) và refresh token; theo email với đăng nhập SAI.
+  # Bucket trên Redis khi cache mode có Redis (mọi instance chung giới hạn), trong JVM khi không.
+  rate-limit:
+    enabled: true
+    credentials-per-ip:
+      capacity: 20
+      period: 1m
+    refresh-per-ip:
+      capacity: 60
+      period: 1m
+    login-failures-per-email:
+      capacity: 5
+      period: 15m
+  auth:
+    hashing:
+      # Bulkhead BCrypt (B5): tối đa max-concurrent phép băm cùng lúc mỗi instance (0: một nửa số CPU, ít nhất 1), chờ
+      # tối đa max-wait rồi trả 503 kèm Retry-After
+      bulkhead: true
+      max-concurrent: 0
+      max-wait: 1s
 
 jwt:
   secret: ${JWT_SECRET:dev-only-secret-please-change-it-32chars}

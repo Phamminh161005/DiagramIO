@@ -30,4 +30,9 @@ public class RefreshTokenRepositoryAdapter implements RefreshTokenRepository {
     public boolean revoke(UUID id) {
         return jpaRepository.revoke(id) == 1;
     }
+
+    @Override
+    public int revokeFamily(UUID familyId) {
+        return jpaRepository.revokeFamily(familyId);
+    }
 }

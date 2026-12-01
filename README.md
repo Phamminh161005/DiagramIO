@@ -9,7 +9,7 @@ DiagramIO là backend REST API (JSON) cho một web vẽ sơ đồ UML và ERD t
 
 | Thành viên | Mã sinh viên | Phụ trách |
 |---|---|---|
-| Lê Hoàng Việt | 23020169 | Toàn bộ pha 2: phép đo hiệu năng (M0), tối ưu truy cập dữ liệu (B1), cache hai tầng và HTTP conditional request (B2), cache xác thực link chia sẻ (B3), rà soát và gia cố, nhiều instance sau Nginx và tắt máy êm (B4), CI, đóng gói |
+| Lê Hoàng Việt | 23020169 | Toàn bộ pha 2: phép đo hiệu năng (M0), tối ưu truy cập dữ liệu (B1), cache hai tầng và HTTP conditional request (B2), cache xác thực link chia sẻ (B3), rà soát và gia cố, nhiều instance sau Nginx và tắt máy êm (B4), bảo vệ phần đăng nhập (B5), CI, đóng gói |
 
 Mã nguồn pha 1 (baseline) kế thừa từ repo gốc [Phamminh161005/DiagramIO](https://github.com/Phamminh161005/DiagramIO); repo này là bản fork, nơi thực hiện pha 2.
 
@@ -25,9 +25,9 @@ Bốn đối tượng chính là User (tài khoản), Diagram (tên, loại UML/
 Đã làm:
 
 - **Pha 1:** đăng ký, đăng nhập bằng JWT; quản lý sơ đồ; lịch sử phiên bản và khôi phục; chia sẻ công khai và qua link; chống ghi đè bằng optimistic locking; tài liệu OpenAPI; đóng gói Docker.
-- **Pha 2 (tới B4):** bộ đo hiệu năng tái lập được trên Kaggle; truy cập dữ liệu chỉ đọc và ghi đúng phần cần thiết; cache hai tầng (Caffeine, Redis) cho sơ đồ và phiên bản; ETag và 304; cache xác thực link chia sẻ với thu hồi có hiệu lực ngay; giới hạn kích thước request; nhiều instance sau Nginx, probe liveness và readiness, tắt máy êm, khởi động lại cuốn chiếu không rơi request; CI.
+- **Pha 2 (tới B5):** bộ đo hiệu năng tái lập được trên Kaggle; truy cập dữ liệu chỉ đọc và ghi đúng phần cần thiết; cache hai tầng (Caffeine, Redis) cho sơ đồ và phiên bản; ETag và 304; cache xác thực link chia sẻ với thu hồi có hiệu lực ngay; giới hạn kích thước request; nhiều instance sau Nginx, probe liveness và readiness, tắt máy êm, khởi động lại cuốn chiếu không rơi request; giới hạn tần suất đăng nhập (theo địa chỉ và theo email), trần số phép băm mật khẩu chạy cùng lúc, phát hiện refresh token bị dùng lại; CI.
 
-Chưa làm hoặc ngoài phạm vi: giao diện frontend và canvas; cộng tác thời gian thực (WebSocket, CRDT); đăng nhập qua bên thứ ba; khôi phục mật khẩu qua email; mẫu sơ đồ. Rate limiting, xuất PNG/SVG/PDF là các phần sau của pha 2 (B5, B6).
+Chưa làm hoặc ngoài phạm vi: giao diện frontend và canvas; cộng tác thời gian thực (WebSocket, CRDT); đăng nhập qua bên thứ ba; khôi phục mật khẩu qua email; mẫu sơ đồ. Xuất PNG/SVG/PDF là phần sau của pha 2 (B6).
 
 ## 2. Công nghệ
 
@@ -48,9 +48,9 @@ Chưa làm hoặc ngoài phạm vi: giao diện frontend và canvas; cộng tác
 
 | Tầng | Package | Vai trò | Được dùng |
 |---|---|---|---|
-| API | `api` | Controller, DTO, kiểm tra đầu vào, giới hạn kích thước body, ETag/304, `GlobalExceptionHandler` đổi ngoại lệ nghiệp vụ thành mã HTTP | Spring Web |
-| Nghiệp vụ | `domain` | Model, service, interface repository (port), ngoại lệ nghiệp vụ, luật phân quyền | Chỉ Java thuần |
-| Truy cập dữ liệu | `infrastructure` | Adapter SQL và JPA cài đặt port của domain, decorator cache, BCrypt, JWT, filter xác thực | Spring Data JPA, JDBC, Caffeine, Spring Data Redis, Spring Security |
+| API | `api` | Controller, DTO, kiểm tra đầu vào, giới hạn kích thước body, header của proxy tin cậy, ETag/304, `GlobalExceptionHandler` đổi ngoại lệ nghiệp vụ thành mã HTTP | Spring Web |
+| Nghiệp vụ | `domain` | Model, service, interface repository (port), ngoại lệ nghiệp vụ, luật phân quyền, cổng giới hạn tần suất | Chỉ Java thuần |
+| Truy cập dữ liệu | `infrastructure` | Adapter SQL và JPA cài đặt port của domain, decorator cache, token bucket (Caffeine, Redis), BCrypt có bulkhead, JWT, filter xác thực và giới hạn tần suất | Spring Data JPA, JDBC, Caffeine, Spring Data Redis, Spring Security |
 | Lắp ghép | `config` | Tạo service của domain bằng `@Bean`, chọn chế độ cache, cấu hình bảo mật, web và OpenAPI | Spring |
 
 Tầng nghiệp vụ không import Spring, JPA, Servlet hay thư viện cache (không có `@Service`, `@Entity`, `@Transactional`). Quy tắc này được `ArchitectureTest` (ArchUnit) kiểm tra mỗi lần chạy test.
@@ -59,8 +59,10 @@ Tầng nghiệp vụ không import Spring, JPA, Servlet hay thư viện cache (k
 
 ```mermaid
 flowchart LR
-    C([Client]) --> F1["Giới hạn body 4 MB (413)"]
-    F1 --> F2["Filter JWT"]
+    C([Client]) --> F0["Header của proxy tin cậy"]
+    F0 --> F1["Giới hạn body 4 MB (413)"]
+    F1 --> RL["Giới hạn tần suất đăng nhập (429)"]
+    RL --> F2["Filter JWT"]
     F2 --> F3["Filter X-Share-Token"]
     F3 --> CT["Controller: DTO, ETag/304"]
     CT --> S["Service + DiagramAccess (Java thuần)"]
@@ -77,14 +79,16 @@ Trong mỗi tầng, code được chia theo tính năng:
 ```
 src/main/java/com/diagramio/
 ├── api/             auth, user, diagram, version, share (mỗi phần có controller và dto/), dto/ dùng chung,
-│                    RequestSizeLimitFilter, ConditionalRequests (ETag), RawJsonSerializer
-├── domain/          auth, user, diagram, version, share, access (Caller, DiagramAccess, Permission), exception
+│                    RequestSizeLimitFilter, TrustedProxyHeaderFilter, ConditionalRequests (ETag), RawJsonSerializer
+├── domain/          auth, user, diagram, version, share, access (Caller, DiagramAccess, Permission), ratelimit,
+│                    exception
 ├── infrastructure/  auth, user, share (entity JPA, adapter), diagram, version (adapter SQL),
-│                    cache (decorator, Caffeine, Redis, bộ theo dõi Redis), security
+│                    cache (decorator, Caffeine, Redis, bộ theo dõi Redis), ratelimit (token bucket trong JVM, trên
+│                    Redis), security (JWT, filter, BCrypt có bulkhead)
 └── config/          AuthConfig, DiagramConfig, DiagramVersionConfig, ShareConfig, CacheConfig, CacheProperties,
-                     SecurityConfig, WebConfig, OpenApiConfig
+                     RateLimitConfig, SecurityConfig, WebConfig, OpenApiConfig, ShutdownConfig
 src/main/resources/db/migration/   V1__create_tables.sql, V2__seed_sample_user.sql, V3__create_refresh_tokens.sql,
-                                   V4__phase2_indexes.sql
+                                   V4__phase2_indexes.sql, V5__refresh_token_family.sql
 ```
 
 Các điểm thiết kế chính:
@@ -96,6 +100,7 @@ Các điểm thiết kế chính:
 - **Chỉ đọc, ghi đúng phần cần** ([ADR-0002](docs/adr/0002-toi-uu-truy-cap-du-lieu.md)): danh sách và lịch sử là projection không có `data`; snapshot và khôi phục chép `data` ngay trong CSDL (`INSERT ... SELECT`, `UPDATE ... FROM`); danh sách luôn sắp "mới sửa trước" và lấy trang cùng tổng số trong một câu lệnh.
 - **Cache hai tầng** ([ADR-0003](docs/adr/0003-cache-hai-tang-etag.md)): decorator của repository; ghi CSDL rồi ghi trạng thái mới vào cache sau commit, chỉ khi version mới hơn; bia mộ khi xóa; nhiều instance thì báo nhau qua Redis pub/sub; Redis lỗi thì đọc thẳng CSDL. `GET` sơ đồ trả `ETag`, client gửi lại trong `If-None-Match` thì nhận 304 (sau khi đã kiểm tra quyền).
 - **Cache xác thực link chia sẻ** ([ADR-0004](docs/adr/0004-cache-token-chia-se.md)): khóa là SHA-256 của token; nhiều instance thì chỉ cache trên Redis. Thu hồi và đổi quyền có hiệu lực ngay ở request tiếp theo, mọi instance; không bảo đảm được điều đó (Redis lỗi) thì thao tác trả 503 thay vì có hiệu lực trễ.
+- **Bảo vệ phần đăng nhập** ([ADR-0007](docs/adr/0007-bao-ve-dang-nhap.md)): token bucket theo địa chỉ client cho đăng nhập, đăng ký, refresh token (chặn trước khi tốn phép băm nào) và theo email cho các lần đăng nhập sai; nhiều instance thì bucket nằm trên Redis, Redis lỗi thì tính tạm trong JVM. Địa chỉ client chỉ lấy từ `X-Forwarded-For` khi request đến từ proxy tin cậy. Số phép băm BCrypt chạy cùng lúc có trần (bulkhead), quá thì 503. Refresh token thuộc một họ theo phiên đăng nhập: gửi lại token đã dùng thì cả họ bị thu hồi.
 - **Dữ liệu sơ đồ là kiểu `DiagramData`** (kiểm tra cấu trúc `nodes`/`edges` và 2 MB khi tạo từ request), loại sơ đồ là enum `DiagramType`. Body request lớn hơn 4 MB bị từ chối (413) trước khi được đọc ([ADR-0005](docs/adr/0005-ra-soat-gia-co-sau-b3.md)).
 - **Schema do Flyway quản lý**, Hibernate chỉ kiểm tra schema khớp với entity (`ddl-auto: validate`). CSDL gồm năm bảng: `users`, `refresh_tokens`, `diagrams`, `diagram_versions`, `diagram_shares`.
 
@@ -108,7 +113,7 @@ Mọi endpoint có tiền tố `/api/v1`. Đặc tả đầy đủ (request, res
 | Xác thực | POST | `/auth/register` | Đăng ký tài khoản | Công khai |
 | | POST | `/auth/login` | Đăng nhập, nhận access token và refresh token | Công khai |
 | | POST | `/auth/refresh-token` | Đổi refresh token lấy cặp token mới | Công khai |
-| | POST | `/auth/logout` | Thu hồi refresh token | Đăng nhập |
+| | POST | `/auth/logout` | Đăng xuất: thu hồi refresh token của phiên đăng nhập này | Đăng nhập |
 | | GET | `/users/me` | Thông tin cá nhân | Đăng nhập |
 | | PATCH | `/users/me/password` | Đổi mật khẩu, cần mật khẩu cũ | Đăng nhập |
 | Sơ đồ | GET | `/diagrams` | Sơ đồ của tôi: lọc theo loại, tìm theo tên, phân trang | Đăng nhập |
@@ -177,6 +182,8 @@ CSDL dùng PostgreSQL 16 (cùng phiên bản với máy đo Kaggle). Volume tạ
 
 Chạy app từ IDE khi đang phát triển: chạy riêng CSDL bằng `docker compose up -d postgres`, rồi chạy `DiagramioApplication` (hoặc `./mvnw spring-boot:run`). App tự đọc file `.env`, nên `SPRING_DATASOURCE_URL` phải trỏ đúng cổng `POSTGRES_PORT`. Hai cách chạy dùng chung cổng 8080, không chạy cùng lúc. Chế độ cache mặc định (`local`) không cần Redis.
 
+Đăng nhập, đăng ký, refresh token bị giới hạn tần suất (B5, [ADR-0007](docs/adr/0007-bao-ve-dang-nhap.md)): mặc định 20 lần mỗi phút mỗi địa chỉ cho đăng nhập và đăng ký cộng lại, 60 lần mỗi phút cho refresh token, và 5 lần đăng nhập sai liên tiếp mỗi email (sau đó một lần mỗi 3 phút). Vượt giới hạn trả 429; quá nhiều phép băm mật khẩu chạy cùng lúc trả 503; cả hai kèm `Retry-After`. Gửi lại một refresh token đã dùng kết thúc cả phiên đăng nhập đó (thu hồi mọi refresh token của phiên).
+
 Số liệu cho việc đo hiệu năng (Spring Boot Actuator) nằm trên cổng quản trị riêng, chỉ nghe `127.0.0.1`: `http://127.0.0.1:9090/actuator/prometheus` và `/actuator/health` (đổi cổng bằng `MANAGEMENT_PORT`). Cổng API không có endpoint Actuator nào; trong container, cổng quản trị không mở ra ngoài.
 
 | Biến trong `.env` | Ý nghĩa |
@@ -189,6 +196,9 @@ Số liệu cho việc đo hiệu năng (Spring Boot Actuator) nằm trên cổn
 | `DIAGRAMIO_CACHE_SHARE_TOKENS` | `true` (mặc định) hoặc `false`: bật/tắt cache tra cứu token link chia sẻ |
 | `REDIS_PORT` | Cổng mở ra máy cho Redis (chỉ dùng ở chế độ `redis`, `two-level`) |
 | `DIAGRAMIO_HTTP_MAX_REQUEST_SIZE` | Body request lớn nhất (mặc định `4MB`); lớn hơn thì 413, không đọc |
+| `DIAGRAMIO_HTTP_TRUSTEDPROXIES` | Proxy được tin `X-Forwarded-For` (địa chỉ hoặc CIDR, cách nhau bằng dấu phẩy; mặc định `127.0.0.0/8,::1`); header đó từ client khác bị bỏ. `docker-compose.scale.yml` thêm các dải địa chỉ của mạng Docker cho Nginx |
+| `DIAGRAMIO_RATELIMIT_ENABLED` và `diagramio.rate-limit.*` | Giới hạn tần suất (mặc định bật): `credentials-per-ip`, `refresh-per-ip`, `login-failures-per-email`, mỗi giới hạn có `capacity` và `period` |
+| `DIAGRAMIO_AUTH_HASHING_MAXCONCURRENT` | Số phép băm mật khẩu tối đa chạy cùng lúc mỗi instance (mặc định 0: một nửa số CPU, ít nhất 1); chờ quá `diagramio.auth.hashing.max-wait` (1 giây) thì 503 |
 | `JAVA_TOOL_OPTIONS` | Cờ JVM trong container; image đặt sẵn `-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError` |
 | `SHUTDOWN_TIMEOUT` | Thời gian tối đa để phục vụ nốt request đang chạy khi app nhận SIGTERM (mặc định `20s`) |
 | `APP_POOL_SIZE`, `APP_MEMORY` | Chỉ với `docker-compose.scale.yml`: số kết nối CSDL và RAM của mỗi instance (mặc định 4 và `2g`; dưới 1 GB heap thì GC quá tải khi có tải, ADR-0006) |
@@ -205,6 +215,7 @@ bash deploy/rolling-restart.sh   # khởi động lại lần lượt từng ins
 - Nhận SIGTERM, instance báo không sẵn sàng, thôi nhận kết nối mới, phục vụ nốt request đang chạy (tối đa `SHUTDOWN_TIMEOUT`) rồi mới tắt.
 - `rolling-restart.sh`: với từng instance, Nginx thôi gửi tới nó, chờ request dở xong, Docker tắt êm rồi bật lại, chờ readiness, rồi Nginx gửi lại; chờ thêm `SETTLE_SECONDS` (mặc định 60) cho JVM vừa khởi động ấm lên rồi mới sang instance kế tiếp. Script chỉ khởi động lại container đang chạy; Docker Compose không có cập nhật cuốn chiếu sang image mới (ADR-0006).
 - Một instance chết đột ngột: Nginx chuyển GET, PUT, DELETE sang instance khác; POST, PATCH đã gửi tới instance đó thì client nhận 502, không gửi lại để tránh tạo trùng.
+- Giới hạn tần suất dùng chung cho cả cụm (bucket trên Redis, B5). Nginx ghi đè `X-Forwarded-For` bằng địa chỉ thật của client, nên client không tự đổi được địa chỉ của mình; đặt proxy khác phía trước thì proxy đó cũng phải ghi đè header này và khai báo trong `DIAGRAMIO_HTTP_TRUSTEDPROXIES`.
 
 Thử nhanh bằng `curl`:
 
@@ -227,7 +238,8 @@ Kiểm thử:
   - `CacheE2eTest`, `ShareTokenCacheE2eTest`: ETag, 304, cache sơ đồ và cache token (đọc qua link khi trúng cache không tốn câu SQL nào).
   - `TwoInstanceCacheE2eTest`: hai bản app thật dùng chung PostgreSQL và Redis; sửa, xóa, thu hồi link ở bản này thì bản kia thấy.
   - `RequestLimitsE2eTest`, `RedisDownAtStartupE2eTest`: giới hạn body (413) và app khởi động được khi Redis chưa lên.
-  - `GracefulShutdownE2eTest`, `NginxFailoverE2eTest`: tắt êm (request đang chạy vẫn xong, readiness báo từ chối trước khi cổng đóng) và Nginx thật trước hai instance thật (Nginx thôi gửi tới một instance rồi instance đó tắt giữa lúc có tải mà không request nào lỗi; hết instance thì Nginx trả 502 theo khung JSON của API).
+  - `GracefulShutdownE2eTest`, `NginxFailoverE2eTest`: tắt êm (request đang chạy vẫn xong, readiness báo từ chối trước khi cổng đóng) và Nginx thật trước hai instance thật (Nginx thôi gửi tới một instance rồi instance đó tắt giữa lúc có tải mà không request nào lỗi; hết instance thì Nginx trả 502 theo khung JSON của API; client không tự đổi được địa chỉ của mình qua Nginx).
+  - `RateLimitE2eTest`: giới hạn theo địa chỉ (429 kèm `Retry-After`), lần đăng nhập sai thứ 6 với một email bị chặn từ địa chỉ nào cũng vậy, email chưa đăng ký bị đếm như nhau.
 - Dùng JDK mới hơn 21 (ví dụ 25) thì thêm `-DargLine="-Dnet.bytebuddy.experimental=true"` để Mockito chạy được.
 
 Việc thường làm khác:
@@ -268,6 +280,7 @@ Các cấu hình so sánh (mỗi cấu hình là một tag, cấu hình bật/t�
 | C2, C3 và C2b3, C3b3 | `v2.3.2` | Cùng một jar (B3, gia cố sau B3, bản sửa cache sau phiên `b12`), cache token tắt (C2, C3) hoặc bật (C2b3, C3b3) | `b3` |
 | C3, C4x1, C4x2, C4x3 | `v2.4-b4` | B4: một app (C3) so với 1, 2, 3 instance sau Nginx, cùng tổng heap và tổng số kết nối CSDL | `b4` |
 | C3, C4x1, C4x3, C4x3h | `v2.4.1` | B4 sau ba sửa đổi phiên `b4` cho thấy cần; C4x3h: 3 instance, mỗi instance heap 2 GB | `b4r` |
+| C4x1, C5, C5n2 | `v2.5-b5` | B5: một instance sau Nginx, cờ B5 tắt (C4x1) so với giới hạn tần suất cộng bulkhead 1 (C5) hoặc 2 (C5n2) phép băm cùng lúc; W5 = W2 cộng bão đăng nhập | `b5` |
 
 Kết quả B1, B2 (phiên `b12`, Kaggle Intel Xeon 2,20 GHz, khác máy của phiên M0 nên C0 cũng khác; chỉ so trong cùng phiên), chi tiết ở [docs/pha-2/ket-qua.md](docs/pha-2/ket-qua.md):
 
@@ -318,7 +331,7 @@ Kế hoạch chi tiết: [docs/ke-hoach-pha-2.md](docs/ke-hoach-pha-2.md).
 | B3 | Mọi request có `X-Share-Token` đều tra CSDL, trong khi thu hồi phải có hiệu lực ngay | Xong, đã đo: SQL mỗi request của W2 −20% | [0004](docs/adr/0004-cache-token-chia-se.md) |
 | Rà soát | Gia cố sau B3: giới hạn body, khởi động khi Redis chết, bộ nhớ cache, CI, image | Xong | [0005](docs/adr/0005-ra-soat-gia-co-sau-b3.md) |
 | B4 | Chạy nhiều instance sau Nginx, tắt máy êm, sẵn sàng khi một instance chết | Xong, đã đo: một instance chết chỉ mất 1 request, ổn định lại sau 1 giây; 3 chỗ sửa sau phiên đo, chờ đo lại (`b4r`) | [0006](docs/adr/0006-mo-rong-ngang-san-sang.md) |
-| B5 | Rate limiting, bulkhead cho đăng nhập, phát hiện refresh token bị dùng lại | Chưa làm | |
+| B5 | Đăng nhập (BCrypt) chiếm hết CPU, không chống dò mật khẩu, refresh token bị đánh cắp vẫn dùng được | Xong, chờ đo (`b5`): giới hạn tần suất theo địa chỉ và theo email, bulkhead cho BCrypt, họ refresh token | [0007](docs/adr/0007-bao-ve-dang-nhap.md) |
 | B6 | Xuất PNG/SVG/PDF qua hàng đợi và worker riêng | Chưa làm | |
 | B7 | Lưu phiên bản hiệu quả (khử trùng lặp, nén) | Chưa làm | |
 | B8 | Cộng tác thời gian thực theo thao tác (tùy chọn) | Chưa làm | |

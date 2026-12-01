@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 đã đo (phiên `b4`, mục 8); ba sửa đổi rút ra từ phiên đó chờ đo lại (ma trận `b4r`) |
+| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 đã đo (phiên `b4`, mục 8); ba sửa đổi rút ra từ phiên đó chờ đo lại (ma trận `b4r`). B5 đã làm, chờ đo (ma trận `b5`, mục 9) |
 | Phiên đo | [`20261126-144513-b12`](../../bench/results/20261126-144513-b12/report.md), Kaggle CPU, 26-27/11/2026; [`20261127-152353-b3`](../../bench/results/20261127-152353-b3/report.md), Kaggle CPU, 27/11/2026; [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md), Kaggle CPU, 28/11/2026 |
 | Phương pháp | [ADR-0001](../adr/0001-phuong-phap-do.md); cách chạy lại: [bench/README.md](../../bench/README.md) |
-| Quyết định liên quan | [ADR-0002](../adr/0002-toi-uu-truy-cap-du-lieu.md) (B1), [ADR-0003](../adr/0003-cache-hai-tang-etag.md) (B2), [ADR-0004](../adr/0004-cache-token-chia-se.md) (B3), [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md) (B4) |
+| Quyết định liên quan | [ADR-0002](../adr/0002-toi-uu-truy-cap-du-lieu.md) (B1), [ADR-0003](../adr/0003-cache-hai-tang-etag.md) (B2), [ADR-0004](../adr/0004-cache-token-chia-se.md) (B3), [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md) (B4), [ADR-0007](../adr/0007-bao-ve-dang-nhap.md) (B5) |
 | Mốc so sánh | [Đánh giá hiện trạng](danh-gia-hien-trang.md) (C0, phiên M0) |
 
 ## 1. Tóm tắt
@@ -353,7 +353,20 @@ Tag `v2.4.1`. Bốn cấu hình:
 
 Hai cấu hình 3 instance tách được phần do chia heap khỏi phần do chia CPU. W2 400 req/s và sức chứa; W7 ở C4x3h; W7r chờ 60 giây ở C4x3 và C4x3h. Khoảng 3,5-4 giờ.
 
-## 9. Giới hạn
+## 9. B5: bảo vệ phần đăng nhập (chờ phiên `b5`)
+
+Tag `v2.5-b5`, [ADR-0007](../adr/0007-bao-ve-dang-nhap.md). Ba cấu hình, đều là một instance sau Nginx, cache `two-level` (bulkhead là của một JVM, nhiều instance trên cùng máy thì trần nhân lên):
+- C4x1: cờ B5 tắt (`diagramio.rate-limit.enabled=false`, `diagramio.auth.hashing.bulkhead=false`), tức là hành vi trước B5;
+- C5: giới hạn tần suất thật, bulkhead mặc định (một nửa số CPU: 1 phép băm cùng lúc trên 3 CPU của hệ thống được đo);
+- C5n2: như C5, bulkhead 2 (số CPU − 1, công thức của kế hoạch).
+
+W5 là W2 400 req/s cộng một cơn bão đăng nhập 100 lần/giây từ giây 60 tới giây 120 của pha đo: 40% dò mật khẩu từ 4 địa chỉ, 30% dò mật khẩu của 20 tài khoản từ 3.000 địa chỉ, 30% người dùng thật cùng đăng nhập. Thêm W2 400 req/s (không có bão) ở C4x1 và C5 để thấy chi phí của B5 khi không có bão. Khoảng 1,5 giờ với `REPS=2`.
+
+Cần trả lời: p95 của W2 trong bão tăng bao nhiêu so với trước bão (QA-R1: không quá 20%) ở từng cấu hình; mỗi tài khoản bị dò chịu bao nhiêu lần sai trước khi bị chặn (QA-R1: 5); bao nhiêu lần đăng nhập thật thành công, bao nhiêu nhận 503, và N = 1 hay N = 2 cân bằng tốt hơn giữa đăng nhập và các endpoint khác.
+
+Lần chạy thử (ma trận `quick` trong container Ubuntu trên máy dev, dữ liệu nhỏ, chỉ để kiểm tra bộ đo, không dùng làm số liệu) đã chạy hết kịch bản W5 ở cấu hình có giới hạn thật.
+
+## 10. Giới hạn
 
 - Hai lần lặp cho mỗi phép đo (khoảng min-max chỉ có hai điểm); chọn để vừa một phiên Kaggle 12 giờ.
 - Số của C3, và một phần của C2, ở phiên `b12` chịu ảnh hưởng của lỗi ở mục 6.1 và warm-up ngắn ở mục 6.2. Mục 7.2 có số đo lại.
@@ -361,8 +374,9 @@ Hai cấu hình 3 instance tách được phần do chia heap khỏi phần do c
 - SLO p95 ≤ 100 ms không hợp với W3 (PUT 1 MB đã gần 150 ms). Báo cáo dùng thêm "phục vụ kịp tới" cho W3.
 - Máy ảo Kaggle có thể bị chiếm CPU giữa phiên (steal tới 10,6% trong phiên `b3`). Kiểm tra tính hợp lệ chỉ cảnh báo khi steal trung bình cả pha đo vượt 5%, nên những đợt ngắn vẫn lọt qua. Khi một chênh lệch nhỏ (dưới 10%) quan trọng, cần xem CPU k6 cho mỗi request như một tiến trình đối chứng (mục 7.3).
 
-## 10. Việc tiếp theo
+## 11. Việc tiếp theo
 
-1. B4: phiên `b4r` ở tag `v2.4.1` (mục 8.5), rồi ghi kết quả vào mục 8 và [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md).
-2. B5: rate limiting, bulkhead cho đăng nhập, phát hiện refresh token bị dùng lại, W5.
-3. Tùy chọn: ma trận `tune` (pool Hikari 20, virtual threads). Phiên `b3` cho thấy pool 10 thừa ở 400 req/s: trung bình 0,7-1,0 kết nối đang dùng, không request nào phải chờ. Vì vậy B4 dùng tổng 12 kết nối chia đều cho các instance (12, 6, 4).
+1. B5: phiên `b5` ở tag `v2.5-b5` (mục 9), rồi ghi kết quả vào mục 9 và [ADR-0007](../adr/0007-bao-ve-dang-nhap.md).
+2. B4: phiên `b4r` ở tag `v2.4.1` (mục 8.5), rồi ghi kết quả vào mục 8 và [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md).
+3. B6: xuất PNG/SVG/PDF qua hàng đợi và worker riêng, W6.
+4. Tùy chọn: ma trận `tune` (pool Hikari 20, virtual threads). Phiên `b3` cho thấy pool 10 thừa ở 400 req/s: trung bình 0,7-1,0 kết nối đang dùng, không request nào phải chờ. Vì vậy B4 dùng tổng 12 kết nối chia đều cho các instance (12, 6, 4).

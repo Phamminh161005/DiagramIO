@@ -304,7 +304,9 @@ def run_metrics(run: Run) -> dict:
         m.update(w5_p95_before=st["windows"]["before"]["p95"], w5_p95_during=st["windows"]["during"]["p95"],
                  w5_p95_after=st["windows"]["after"]["p95"], w5_increase=st["increase"],
                  w5_rush_ok=st["rush_ok_share"], w5_checked_per_victim=st["checked_per_victim"],
-                 w5_hash_rejected=st.get("hash_rejected"), w5_hash_active_max=st.get("hash_active_max"))
+                 w5_hash_rejected=st.get("hash_rejected"), w5_hash_active_max=st.get("hash_active_max"),
+                 w5_slot_before=st.get("slot_median_before"), w5_slot_during=st.get("slot_median_during"),
+                 w5_slot_increase=st.get("slot_increase"), w5_sut_busy_during=st.get("sut_busy_during"))
 
     if run.mode == "capacity":
         m["steps"] = capacity_steps(run)
@@ -344,15 +346,25 @@ def storm_metrics(run: Run) -> dict | None:
     n = -(-run.measure // slot) if run.measure else 0
     st["slot_s"] = slot
     st["slots"] = [run.value(f"http_req_duration{{phase:measure,slot:t{k:02d}}}", "p(95)") for k in range(n)]
+    # Trung vị p95 của các ô 10 giây trong mỗi cửa sổ: một đỉnh ngắn không liên quan tới bão (phiên b5: một ô 272 ms
+    # trước bão ở C5 r1, cùng lúc CPU app và PostgreSQL vọt lên khi chưa có lần đăng nhập nào) không đổi được kết luận
+    windows = {"before": (0, cfg["at"]), "during": (cfg["at"], cfg["at"] + cfg["duration"]),
+               "after": (cfg["at"] + cfg["duration"], run.measure)}
+    for name, (lo, hi) in windows.items():
+        inside = [v for k, v in enumerate(st["slots"]) if v is not None and lo <= k * slot < hi]
+        st[f"slot_median_{name}"] = statistics.median(inside) if inside else None
+    b, d = st["slot_median_before"], st["slot_median_during"]
+    st["slot_increase"] = d / b - 1 if b and d is not None else None
     window = run.window
     if window:
         at, end = window[0] + cfg["at"], window[0] + cfg["at"] + cfg["duration"]
         storm_window, before_window = (at, end), (window[0], at)
         st["cpu_app_before"] = run.proc_mean("cpu_cores", "app", before_window)
         st["cpu_app_during"] = run.proc_mean("cpu_cores", "app", storm_window)
-        st["sut_busy_during"] = statistics.fmean(
-            [b for b in (run.proc_mean("cpu_busy_pct", f"cpu{c}", storm_window)
-                         for c in str(run.meta.get("sut_cpus", "")).split(",") if c != "") if b is not None] or [0])
+        sut = [c for c in str(run.meta.get("sut_cpus", "")).split(",") if c != ""]
+        for name, span in (("before", before_window), ("during", storm_window)):
+            busy = [v for v in (run.proc_mean("cpu_busy_pct", f"cpu{c}", span) for c in sut) if v is not None]
+            st[f"sut_busy_{name}"] = statistics.fmean(busy) if busy else None
         st["hash_active_mean"] = run.gauge_total("diagramio_password_hashing_active", storm_window)
         st["hash_active_max"] = run.gauge_total("diagramio_password_hashing_active", storm_window, max)
         # Lần đăng nhập cuối của cơn bão có thể kết thúc tới 30 giây sau (hết giờ của k6)
@@ -897,9 +909,10 @@ def storm_section(runs: list[dict], configs: list[str], plt, charts_dir: Path) -
              "Trung vị (min–max) qua các lần lặp.", "",
              f"QA-R1: p95 của các endpoint khác trong lúc bão tăng không quá {100 * QA_R1_LIMIT:.0f}% so với trước "
              "bão; mỗi tài khoản bị chặn sau 5 lần sai.", "",
+             "Cột \"theo ô 10 giây\" là trung vị p95 của các ô 10 giây trong cửa sổ, ít nhạy với một đỉnh ngắn.", "",
              "| Cấu hình | p95 trước bão (ms) | p95 trong bão (ms) | p95 sau bão (ms) | Tăng trong bão | QA-R1 | "
-             "Lỗi W2 trong bão | Iteration W2 bị bỏ |",
-             "|---|---|---|---|---|---|---|---|"]
+             "Theo ô 10 giây: trước / trong (ms) | Tăng (theo ô) | Lỗi W2 trong bão | Iteration W2 bị bỏ |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for cfg in configs:
         ms = [m for m in runs if m["config"] == cfg]
         if not ms:
@@ -908,8 +921,12 @@ def storm_section(runs: list[dict], configs: list[str], plt, charts_dir: Path) -
         inc = spread([m["storm"]["increase"] for m in ms])
         verdict = "–" if inc is None else ("đạt" if inc[0] <= QA_R1_LIMIT else "không đạt")
         inc_text = "–" if inc is None else fmt(tuple(100 * v for v in inc), 0, "%")
+        slot_inc = spread([m["storm"].get("slot_increase") for m in ms])
+        slot_text = "–" if slot_inc is None else fmt(tuple(100 * v for v in slot_inc), 0, "%")
+        s = lambda key: spread([m["storm"].get(key) for m in ms])   # noqa: E731
         lines.append(f"| {cfg} | {fmt(w('before', 'p95'))} | {fmt(w('during', 'p95'))} | {fmt(w('after', 'p95'))} | "
-                     f"{inc_text} | {verdict} | {fmt(spread([100 * m['storm']['windows']['during']['err'] for m in ms]), 2, '%')} | "
+                     f"{inc_text} | {verdict} | {fmt(s('slot_median_before'))} / {fmt(s('slot_median_during'))} | "
+                     f"{slot_text} | {fmt(spread([100 * m['storm']['windows']['during']['err'] for m in ms]), 2, '%')} | "
                      f"{fmt(spread([m['storm']['dropped_main'] for m in ms]), 0)} |")
     lines += ["", "Kết quả các lần đăng nhập của cơn bão (tổng mỗi lần chạy, trung vị): 200 thành công, 401 mật khẩu "
               "đã được kiểm tra (tốn một phép băm), 429 bị giới hạn tần suất chặn trước khi băm, 503 bulkhead đầy "
@@ -926,9 +943,9 @@ def storm_section(runs: list[dict], configs: list[str], plt, charts_dir: Path) -
                          f"{fmt(k('rejected'), 0)} | {fmt(k('limited'), 0)} | {fmt(k('busy'), 0)} | "
                          f"{fmt(k('error'), 0)} | {fmt(k('p95'))} |")
     lines += ["", "| Cấu hình | Lần sai được kiểm tra mỗi tài khoản bị dò | Đăng nhập thật thành công | "
-              "p95 đăng nhập thật thành công (ms) | CPU app trước/trong bão | Phép băm cùng lúc (tb/max) | "
-              "503 của bulkhead | 429 theo địa chỉ / theo email | Đăng nhập bị bỏ (thiếu VU) |",
-              "|---|---|---|---|---|---|---|---|---|"]
+              "p95 đăng nhập thật thành công (ms) | CPU app trước/trong bão (nhân) | CPU bận trước/trong bão | "
+              "Phép băm cùng lúc (tb/max) | 503 của bulkhead | 429 theo địa chỉ / theo email | Đăng nhập bị bỏ (thiếu VU) |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
     for cfg in configs:
         ms = [m for m in runs if m["config"] == cfg]
         if not ms:
@@ -939,6 +956,7 @@ def storm_section(runs: list[dict], configs: list[str], plt, charts_dir: Path) -
         lines.append(f"| {cfg} | {fmt(g('checked_per_victim'), 1)} | "
                      f"{'–' if ok_share is None else fmt(tuple(100 * v for v in ok_share), 0, '%')} | "
                      f"{fmt(g('rush_ok_p95'))} | {fmt(med('cpu_app_before'), 2)} / {fmt(med('cpu_app_during'), 2)} | "
+                     f"{fmt(med('sut_busy_before'), 0, '%')} / {fmt(med('sut_busy_during'), 0, '%')} | "
                      f"{fmt(med('hash_active_mean'), 1)} / {fmt(med('hash_active_max'), 0)} | "
                      f"{fmt(g('hash_rejected'), 0)} | {fmt(med('limited_ip-credentials'), 0)} / "
                      f"{fmt(med('limited_login-email'), 0)} | {fmt(g('dropped'), 0)} |")
@@ -1198,7 +1216,8 @@ def write_summary_csv(session: Path, metrics: list[dict]) -> Path:
               "gc_ms_per_s", "heap_max_mb", "hit_l1", "hit_l2", "hit_token", "sql_per_req", "commits_per_req", "blocks_per_req", "toast_per_req",
               "db_ms_per_req", "checkpoints", "cpu_app_drift", "l2_errors",
               "w5_p95_before", "w5_p95_during", "w5_p95_after", "w5_increase", "w5_rush_ok", "w5_checked_per_victim",
-              "w5_hash_rejected", "w5_hash_active_max"]
+              "w5_hash_rejected", "w5_hash_active_max", "w5_slot_before", "w5_slot_during", "w5_slot_increase",
+              "w5_sut_busy_during"]
     path = session / "summary.csv"
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")

@@ -1,6 +1,6 @@
 # ADR-0007: Bảo vệ phần đăng nhập: giới hạn tần suất, bulkhead cho BCrypt, phát hiện refresh token bị dùng lại (B5)
 
-- Trạng thái: Đã triển khai, chờ đo (ma trận `b5`, kịch bản W5)
+- Trạng thái: Đã triển khai và đo (phiên `b5`, [kết quả](../pha-2/ket-qua.md) mục 9). Hết sụp đổ khi có bão đăng nhập; mức "p95 các endpoint khác tăng không quá 20%" của QA-R1 chưa đạt trên máy 3 CPU (mục Kết quả đo)
 - Mốc: B5 trong [kế hoạch pha 2](../ke-hoach-pha-2.md)
 - Liên quan: [ADR-0003](0003-cache-hai-tang-etag.md) (Redis, bộ theo dõi Redis, script Lua), [ADR-0005](0005-ra-soat-gia-co-sau-b3.md) (filter đứng trước Spring Security), [ADR-0006](0006-mo-rong-ngang-san-sang.md) (Nginx, nhiều instance), [ADR-0001](0001-phuong-phap-do.md) (phương pháp đo)
 
@@ -86,6 +86,30 @@ Migration V5 thêm cột `family_id` (token có từ trước: mỗi token là m
 - HTTP: `RateLimitE2eTest` (429 theo địa chỉ kèm `Retry-After` và khung JSON, client khác và endpoint khác không bị ảnh hưởng, lần sai thứ 6 theo email từ địa chỉ nào cũng bị chặn, email chưa đăng ký như nhau), `AuthE2eTest` (dùng lại token đã đổi kết thúc phiên, phiên khác không bị ảnh hưởng), `NginxFailoverE2eTest.clientsCannotPickTheirAddressThroughNginx` (Nginx thật, hai instance, bucket trên Redis).
 - Chạy jar thật: 5 lần sai cùng email trả 401, lần thứ 6 trả 429 với `Retry-After: 180`; 20 request từ một địa chỉ được qua, request thứ 21 trả 429 với `Retry-After: 3`.
 
-## Kết quả đo
+## Kết quả đo (phiên `b5`)
 
-Chờ phiên `b5` trên Kaggle (W5: W2 400 req/s cộng bão đăng nhập 100 lần/giây trong 60 giây; C4x1 cờ B5 tắt, C5 bulkhead 1, C5n2 bulkhead 2).
+Phiên [`20261201-131556-b5`](../../bench/results/20261201-131556-b5/report.md), Kaggle CPU (3 CPU cho hệ thống được đo), một instance sau Nginx. W5 là W2 400 req/s cộng 100 lần đăng nhập mỗi giây trong 60 giây: 40% dò từ 4 địa chỉ, 30% dò 20 tài khoản từ nhiều địa chỉ, 30% người dùng thật. Trung vị hai lần lặp; chi tiết ở [ket-qua.md](../pha-2/ket-qua.md) mục 9.
+
+| | C4x1 (B5 tắt) | C5 (bulkhead 1) | C5n2 (bulkhead 2) |
+|---|---|---|---|
+| p95 của các endpoint khác trước → trong bão | 14,6 ms → **10.478 ms** | 15,7 → **31,3 ms** | 14,2 → **45,4 ms** |
+| Lỗi của các endpoint khác trong bão | 0,51% | 0 | 0 |
+| Hồi lại sau bão | sau 20-30 giây | ngay | ngay |
+| CPU hệ thống được đo bận trong bão | 97% | 82% | 96% |
+| Phép băm chạy cùng lúc (trung bình) | 147 | 1 | 2 |
+| Lần sai được kiểm tra mỗi tài khoản bị dò | 26,8 (không chặn) | **5,0** | **5,0** |
+| Lượt dò từ ít địa chỉ bị 429 trước khi băm | 0 | 94% | 93% |
+| Đăng nhập thật thành công trong bão | 100%, p95 17,8 giây | 21%, p95 1,2 giây | 35%, p95 1,3 giây |
+
+Kết luận:
+- **Mục tiêu chính của B5 đạt: một đợt đăng nhập dồn dập không còn kéo sụp cả hệ thống.** Không có B5, khoảng 24 lần đăng nhập mỗi giây đã chiếm hết 3 CPU: 147 phép băm chạy cùng lúc, p95 các endpoint khác lên 10,5 giây, Redis hết thời gian chờ vì đói CPU.
+- **Chặn dò mật khẩu đúng thiết kế.** Mỗi tài khoản bị dò chịu đúng 5 lần sai (100 lần cho 20 tài khoản, cả hai lần lặp). Lượt dò từ ít địa chỉ bị chặn ở filter: số lượt được qua khớp đúng 20 lần ban đầu cộng phần nạp lại.
+- **Mức "tăng không quá 20%" của QA-R1 chưa đạt:** p95 tăng khoảng gấp đôi (+106%). Bulkhead theo số phép băm cùng lúc không xuống dưới 1, mà một phép băm liên tục là một trong ba CPU của hệ thống được đo (độ bận 49% → 82%). Giữ được +20% thì phần băm phải cỡ 0,3 nhân, tức 2-3 lần đăng nhập mỗi giây mỗi instance trên máy này.
+- **Cái giá là năng lực đăng nhập có trần:** khoảng 8 lần mỗi giây mỗi instance trên máy này (một lần băm khoảng 119 ms). Đăng nhập vượt trần nhận 503 sau tối đa 1 giây chờ, kèm `Retry-After`; trong bão 79% lượt đăng nhập thật bị như vậy.
+- **Giữ mặc định một nửa số CPU.** Bulkhead 2 (công thức số CPU − 1 của kế hoạch) cho đăng nhập thật qua nhiều hơn 65% nhưng đẩy CPU lên 96% và p95 các endpoint khác lên 45 ms (có lúc 138 ms).
+- **Không tốn gì khi không có bão:** ở W2 400 req/s, p95 13,0 so với 13,5 ms, CPU app 0,67 so với 0,66 nhân, cùng số SQL mỗi request.
+
+Hướng tiếp theo nếu cần giữ các endpoint khác trong mức +20% khi có bão (chưa làm, chờ nhu cầu thật):
+- giới hạn **tốc độ** băm (số lần mỗi giây, như một token bucket cho chính BCrypt) thay vì số phép băm cùng lúc, để phần CPU cho băm nhỏ hơn một nhân;
+- tách năng lực đăng nhập ra instance hoặc máy riêng, để bão đăng nhập chỉ đốt CPU của phần đó;
+- thêm CPU cho mỗi instance: cùng một nhân cho băm thì phần còn lại lớn hơn.

@@ -1,0 +1,3 @@
+C4x1 HEAD be7ad0d2d50d254b31a5adf3ac10f68d22498e68 --diagramio.cache.mode=two-level --diagramio.rate-limit.enabled=false --diagramio.auth.hashing.bulkhead=false
+C5 HEAD be7ad0d2d50d254b31a5adf3ac10f68d22498e68 --diagramio.cache.mode=two-level --diagramio.rate-limit.credentials-per-ip.capacity=20 --diagramio.rate-limit.refresh-per-ip.capacity=60
+C5n2 HEAD be7ad0d2d50d254b31a5adf3ac10f68d22498e68 --diagramio.cache.mode=two-level --diagramio.rate-limit.credentials-per-ip.capacity=20 --diagramio.rate-limit.refresh-per-ip.capacity=60 --diagramio.auth.hashing.max-concurrent=2

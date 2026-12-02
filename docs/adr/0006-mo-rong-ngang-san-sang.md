@@ -1,6 +1,6 @@
 # ADR-0006: Mở rộng ngang và tính sẵn sàng: nhiều instance sau Nginx, tắt máy êm (B4)
 
-- Trạng thái: Đã triển khai và đo (phiên `b4`, [kết quả](../pha-2/ket-qua.md) mục 8). Phiên đo cho thấy ba chỗ cần sửa (mục Kết quả đo), đã sửa ở tag `v2.4.1`, chờ đo lại (ma trận `b4r`)
+- Trạng thái: Đã triển khai và đo (phiên `b4`, [kết quả](../pha-2/ket-qua.md) mục 8). Phiên đo cho thấy ba chỗ cần sửa (mục Kết quả đo), đã sửa ở tag `v2.4.1`. Chỗ sửa Nginx đã kiểm lại ở phiên `b5` ([kết quả](../pha-2/ket-qua.md) mục 9.5); hai chỗ còn lại chờ lượt đo cuối của pha 2
 - Mốc: B4 trong [kế hoạch pha 2](../ke-hoach-pha-2.md)
 - Liên quan: [ADR-0003](0003-cache-hai-tang-etag.md) (cache hai tầng, pub/sub, sàn version), [ADR-0004](0004-cache-token-chia-se.md) (token chỉ trên Redis khi nhiều instance), [ADR-0005](0005-ra-soat-gia-co-sau-b3.md) (giới hạn body), [ADR-0001](0001-phuong-phap-do.md) (phương pháp đo)
 
@@ -101,7 +101,7 @@ Phiên [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md),
 
   2. *Khởi động lại cuốn chiếu dồn ứ.* JVM vừa khởi động dùng 1-1,5 nhân trong 1-2 phút (lúc ổn định khoảng 0,35 nhân mỗi instance). Bộ đo chỉ chờ 5 giây trước instance kế tiếp, nên các lần làm ấm chồng lên nhau: 3 CPU bận 100% suốt 210 giây, instance thứ ba chỉ được 0,15-0,35 nhân và mất 125 giây mới khởi động xong, p99 lên 12,6 giây. Sửa: chờ `SETTLE_SECONDS` (script) / `ROLL_SETTLE` (bộ đo), mặc định 60 giây.
   3. *Heap chia nhỏ không đủ.* Ở 682 MB mỗi instance, heap dùng tới 675-679 MB. G1 thất bại khi chép đối tượng (3-19 lần mỗi instance trong một lần chạy 400 req/s), có Full GC, pause tới 354 ms, và trong mỗi lần chạy 180 giây có 3-6 giây p99 vượt 100 ms (1 instance, 2 instance: không giây nào). Ở 1 GB (C4x2), lần đo sức chứa thứ hai hỏng ngay bậc 400 req/s: pause 0,2-0,65 giây làm lệnh Redis hết thời gian chờ, và Nginx không kết nối được tới instance trong 1 giây nên tạm bỏ nó. Cache trong JVM chiếm tới 35% một heap nhỏ (25% cho sơ đồ, 10% cho phiên bản), còn sơ đồ 0,5-1,5 MB là đối tượng "humongous" của G1. Sửa: mỗi bản sao 2 GB RAM (heap 1,5 GB) trong `docker-compose.scale.yml`, và bộ đo có thêm cấu hình mỗi instance 2 GB.
-- **Đo lại** (ma trận `b4r`, tag `v2.4.1`): C3, C4x1, C4x3 (heap chia đều như `b4`) và C4x3h (mỗi instance 2 GB); W2 400 req/s và sức chứa; W7 ở C4x3h; W7r chờ 60 giây ở C4x3 và C4x3h.
+- **Kiểm lại:** ma trận `b4r` (tag `v2.4.1`: C3, C4x1, C4x3 heap chia đều, C4x3h mỗi instance 2 GB; W2, sức chứa, W7, W7r) dựng sẵn nhưng không chạy riêng. Chỗ sửa 1 được kiểm lại ở phiên `b5`, vì C4x1 của phiên đó trùng cấu hình C4x1 của `b4`: không còn cảnh báo body ra file tạm nào (b4: 1.926-3.385 mỗi lần chạy), p99 của W2 400 req/s sau Nginx từ 54 xuống 35-44 ms, ngang app nghe thẳng. Chỗ sửa 2, 3 chỉ thấy khi chạy 3 instance; lượt đo cuối của pha 2 sẽ có số.
 
 ## Kiểm chứng
 
@@ -131,4 +131,4 @@ Phiên [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md),
 - Compose 3 bản sao ở máy dev, dưới tải hỗn hợp: `rolling-restart.sh` trọn một lượt, 0 request lỗi trong 15.309.
 - CI: `nginx -t` với đúng các file và đường dẫn của `docker-compose.scale.yml`, `docker compose config` cho file override, `shellcheck` cho `deploy/`.
 - Bộ đo nhiều instance chạy thử trọn vẹn bằng ma trận `quick` trong container Ubuntu 24.04 trắng (cài từ đầu, Nginx 1.30.8 của nginx.org, 2 instance, 50 req/s). Số đo trên máy dev chỉ để kiểm tra bộ đo, không dùng để kết luận. W7: 0 lỗi trên 2.978 request; Nginx chuyển 22 request sang instance còn sống. W7r: 0 lỗi, 0 request phải gửi lại trên 4.455 request. Sau ba sửa đổi, chạy lại `quick` (heap cố định 768 MB mỗi instance, W7r chờ 10 giây): không cảnh báo file tạm nào; W7 0 lỗi, ổn định lại ngay; W7r 0 lỗi, ổn định lại sau 3 giây, mỗi instance khởi động 16-17 giây.
-- Số đo Kaggle: phiên `b4` (mục Kết quả đo); lần đo lại sau ba sửa đổi (ma trận `b4r`) chờ phiên đo.
+- Số đo Kaggle: phiên `b4` (mục Kết quả đo); chỗ sửa Nginx kiểm lại ở phiên `b5`; hai chỗ sửa còn lại chờ lượt đo cuối.

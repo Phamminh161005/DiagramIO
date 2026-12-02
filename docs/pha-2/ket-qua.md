@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 đã đo (phiên `b4`, mục 8); ba sửa đổi rút ra từ phiên đó chờ đo lại (ma trận `b4r`). B5 đã làm, chờ đo (ma trận `b5`, mục 9) |
-| Phiên đo | [`20261126-144513-b12`](../../bench/results/20261126-144513-b12/report.md), Kaggle CPU, 26-27/11/2026; [`20261127-152353-b3`](../../bench/results/20261127-152353-b3/report.md), Kaggle CPU, 27/11/2026; [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md), Kaggle CPU, 28/11/2026 |
+| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 đã đo (phiên `b4`, mục 8); chỗ sửa Nginx rút ra từ phiên đó đã kiểm lại ở phiên `b5`. B5 đã đo (phiên `b5`, mục 9) |
+| Phiên đo | [`20261126-144513-b12`](../../bench/results/20261126-144513-b12/report.md), Kaggle CPU, 26-27/11/2026; [`20261127-152353-b3`](../../bench/results/20261127-152353-b3/report.md), Kaggle CPU, 27/11/2026; [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md), Kaggle CPU, 28/11/2026; [`20261201-131556-b5`](../../bench/results/20261201-131556-b5/report.md), Kaggle CPU, 01/12/2026 |
 | Phương pháp | [ADR-0001](../adr/0001-phuong-phap-do.md); cách chạy lại: [bench/README.md](../../bench/README.md) |
 | Quyết định liên quan | [ADR-0002](../adr/0002-toi-uu-truy-cap-du-lieu.md) (B1), [ADR-0003](../adr/0003-cache-hai-tang-etag.md) (B2), [ADR-0004](../adr/0004-cache-token-chia-se.md) (B3), [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md) (B4), [ADR-0007](../adr/0007-bao-ve-dang-nhap.md) (B5) |
 | Mốc so sánh | [Đánh giá hiện trạng](danh-gia-hien-trang.md) (C0, phiên M0) |
@@ -22,7 +22,8 @@
   - Khởi động lại cuốn chiếu không chờ JVM ấm, nên p99 lên tới 12 giây.
   - Heap chia nhỏ (682 MB mỗi instance) làm G1 hụt chỗ và phải Full GC.
 
-  Ma trận `b4r` đo lại.
+  Chỗ sửa thứ nhất đã được kiểm lại ở phiên `b5` (mục 9.5): không còn body nào ra file tạm, p99 sau Nginx từ 54 xuống 35-44 ms.
+- **B5 (bảo vệ phần đăng nhập): hết sụp đổ, nhưng chưa đạt mức "tăng không quá 20%"** (mục 9). Một cơn bão 100 lần đăng nhập mỗi giây trong 60 giây làm hệ thống không có B5 sụp hẳn: p95 của các endpoint khác từ 15 ms lên 10,5 **giây**, 20 nghìn request không gửi được, 0,5% lỗi, 20-30 giây sau bão mới hồi lại. Có B5 (bulkhead 1 phép băm), p95 chỉ từ 16 lên 31 ms, không lỗi, hồi ngay khi bão tan. Mỗi tài khoản bị dò chịu đúng 5 lần sai, 94% lượt dò từ ít địa chỉ bị chặn trước khi băm. Cái giá: chỉ 21% lượt đăng nhập thật thành công trong bão, còn lại nhận 503 kèm `Retry-After`. Bulkhead 2 cho đăng nhập thật qua nhiều hơn (35%) nhưng p95 các endpoint khác lên 45 ms, nên mặc định giữ 1 trên máy 3 CPU. Khi không có bão, B5 không tốn gì đo được.
 
 ## 2. Phiên đo
 
@@ -160,6 +161,7 @@ W1 gần như toàn là ghi, nên cache L1 không giúp được (chênh lệch 
 | QA-P1 | Sức chứa W2 (p95 ≤ 100 ms) ≥ 2 lần C0 | C0 200 → C1 800 req/s; C2, C3 ≥ 800 (bị k6 chặn) | **Đạt** (gấp 4) |
 | QA-P2 | W3: SQL mỗi request giảm ≥ 50%, p95 giảm | C1: SQL −31% (2,19 → 1,52); khối CSDL −84%; p95 156 → 97 ms (lần lặp C0 không quá tải). C2: SQL −58% so với C0 | **Đạt một phần với riêng B1** (số câu lệnh giảm 31%, lượng dữ liệu giảm 84%); B1 cộng B2 đạt |
 | QA-P3 | Danh sách, tìm kiếm p95 ≤ 50 ms, không đọc `data` | W2 400 req/s, C1: 7,6 / 25,7 / 15,0 ms; kế hoạch là quét index, không chạm `data` | **Đạt** |
+| QA-R1 | W5 (bão đăng nhập): p95 các endpoint khác tăng ≤ 20%; chặn sau 5 lần sai mỗi email | C5: đúng 5 lần sai được kiểm tra mỗi tài khoản; p95 16 → 31 ms (+106%), không lỗi. Không có B5: p95 15 ms → 10,5 s, 0,5% lỗi | **Đạt một phần**: chặn đúng 5 lần; p95 tăng gấp đôi thay vì sụp đổ, chưa tới mức 20% (mục 9.2) |
 | QA-M1 | Domain không import thư viện mới; `ArchitectureTest` xanh | Xanh ở mọi commit | **Đạt** |
 
 Số câu lệnh của W3 chỉ giảm 31% ở B1 vì mỗi lần mở sơ đồ vẫn cần một câu đọc nội dung. B1 bỏ các lần đọc thừa và lượng dữ liệu đi kèm, không bỏ được chính lần đọc đó; việc đó thuộc về B2 (cache), và cộng cả hai thì số câu lệnh giảm 58%.
@@ -338,45 +340,107 @@ C4x3, 400 req/s, số liệu phía Nginx từng giây. Giây xấu: có lỗi 5x
    - Bằng chứng: phân bố thời gian của PUT qua Nginx có hai đỉnh. Phần lớn dưới 10 ms, còn 17-20% rơi đúng vào 40-59 ms. Nginx ghi cảnh báo "a client request body is buffered to a temporary file" 1.926 lần trong một lần chạy C4x1: đó là các PUT có body trên 16 KB (sơ đồ 50 KB chiếm 18% bộ dữ liệu).
    - Cơ chế: body ra file tạm thì tới app bằng một lần ghi thứ hai, sau header. Nginx chỉ bật `TCP_NODELAY` cho kết nối tới app khi không đệm body, nên lần ghi đó chờ app ACK phần đầu (Nagle). App lại hoãn ACK tới 40 ms vì còn chờ body (delayed ACK).
    - Sửa: `client_body_buffer_size 4m` trong `deploy/nginx/server.conf` (dùng chung cho compose, Kaggle, test). Mọi body app nhận được nằm trong bộ nhớ và đi cùng header trong một lần ghi.
-   - Kiểm chứng: thử A/B trong container Ubuntu 24.04 (Nginx 1.30.8, 150 req/s, cùng dữ liệu, chạy nối tiếp). Với bộ đệm 16 KB: 220 cảnh báo file tạm, 19% số PUT từ 40 ms trở lên, p95 của PUT 87,8 ms, p99 chung 69,5 ms. Với 4 MB: không cảnh báo nào, p95 của PUT 11,0 ms, p99 chung 12,4 ms, ngang app nghe thẳng ở cùng lượt thử (24,2 và 20,8 ms). Số trên máy dev chỉ để kiểm chứng; số trên Kaggle là việc của `b4r`. `NginxFailoverE2eTest` kiểm tra một PUT 1 MB không bị ghi ra file tạm (bỏ dòng cấu hình thì test đỏ).
+   - Kiểm chứng: thử A/B trong container Ubuntu 24.04 (Nginx 1.30.8, 150 req/s, cùng dữ liệu, chạy nối tiếp). Với bộ đệm 16 KB: 220 cảnh báo file tạm, 19% số PUT từ 40 ms trở lên, p95 của PUT 87,8 ms, p99 chung 69,5 ms. Với 4 MB: không cảnh báo nào, p95 của PUT 11,0 ms, p99 chung 12,4 ms, ngang app nghe thẳng ở cùng lượt thử (24,2 và 20,8 ms). Số trên máy dev chỉ để kiểm chứng; số trên Kaggle ở mục 9.5 (phiên `b5`). `NginxFailoverE2eTest` kiểm tra một PUT 1 MB không bị ghi ra file tạm (bỏ dòng cấu hình thì test đỏ).
 2. **Khởi động lại cuốn chiếu phải chờ JVM ấm.** `deploy/rolling-restart.sh` chờ `SETTLE_SECONDS` (mặc định 60) sau khi một bản sao sẵn sàng rồi mới tắt bản sao kế tiếp; W7r trong bộ đo chờ `ROLL_SETTLE` (60) như vậy. Với 3 instance, một lượt mất khoảng 4-5 phút thay vì 2,5 phút. Đổi lại, mỗi lúc chỉ có một JVM làm ấm.
 3. **Mỗi instance cần heap riêng đủ lớn.** `docker-compose.scale.yml` đặt mặc định 2 GB RAM mỗi bản sao (heap 1,5 GB), thay cho 1 GB. Bộ đo có `HEAP_<cấu hình>`: `split` chia đều như `b4`, hoặc một kích thước cho mỗi instance. Cache trong JVM có thể chiếm tới 35% một heap nhỏ (25% cho sơ đồ, 10% cho phiên bản), còn sơ đồ 0,5-1,5 MB là đối tượng "humongous" của G1, nên heap dưới 1 GB không đủ khi có tải.
 
 Báo cáo của bộ đo cũng được sửa. "Ổn định lại" thay cho "hồi phục tới giây xấu cuối cùng"; có thêm thời gian khởi động từng instance và hàng CPU từng instance trong biểu đồ sự cố.
 
-### 8.5 Đo lại (ma trận `b4r`)
+### 8.5 Kiểm lại ba chỗ sửa
 
-Tag `v2.4.1`. Bốn cấu hình:
-- C3 và C4x1 như `b4`, để thấy p99 sau Nginx trở về gần mức của app nghe thẳng;
-- C4x3 với heap chia đều như `b4`;
-- C4x3h, 3 instance, mỗi instance 2 GB như khi mỗi instance có máy riêng.
+Ma trận `b4r` (tag `v2.4.1`) dựng sẵn để đo lại cả ba chỗ sửa nhưng không chạy riêng:
+- Chỗ sửa 1 (body trong bộ nhớ Nginx) được kiểm lại ở phiên `b5`, vì cấu hình C4x1 của phiên đó trùng với C4x1 của `b4` (mục 9.5): không còn cảnh báo file tạm nào, p99 từ 54 xuống 35-44 ms.
+- Chỗ sửa 2 (chờ JVM ấm) và 3 (heap riêng) chỉ thấy khi chạy 3 instance. Chúng dựa trên nguyên nhân đã thấy rõ trong log của `b4` (CPU 100% khi các lần làm ấm chồng nhau, Full GC khi heap chia nhỏ) nhưng chưa có số đo sau khi sửa; lượt đo cuối của pha 2 sẽ có. Muốn đo riêng thì chạy `b4r` (khoảng 3,5-4 giờ).
 
-Hai cấu hình 3 instance tách được phần do chia heap khỏi phần do chia CPU. W2 400 req/s và sức chứa; W7 ở C4x3h; W7r chờ 60 giây ở C4x3 và C4x3h. Khoảng 3,5-4 giờ.
+## 9. B5: bảo vệ phần đăng nhập (phiên `b5`)
 
-## 9. B5: bảo vệ phần đăng nhập (chờ phiên `b5`)
+### 9.1 Phiên đo
 
-Tag `v2.5-b5`, [ADR-0007](../adr/0007-bao-ve-dang-nhap.md). Ba cấu hình, đều là một instance sau Nginx, cache `two-level` (bulkhead là của một JVM, nhiều instance trên cùng máy thì trần nhân lên):
+Phiên [`20261201-131556-b5`](../../bench/results/20261201-131556-b5/report.md), Kaggle CPU, 01/12/2026, cùng loại máy với các phiên trước (Intel Xeon 2,20 GHz, 4 vCPU, steal dưới 0,3%). Tag `v2.5-b5` (commit `be7ad0d`), 10 lần chạy trong khoảng 1,3 giờ. Ba cấu hình, đều là một instance sau Nginx, cache `two-level`, heap 2 GB (bulkhead là của một JVM: nhiều instance trên cùng máy thì trần nhân lên, [ADR-0007](../adr/0007-bao-ve-dang-nhap.md)):
 - C4x1: cờ B5 tắt (`diagramio.rate-limit.enabled=false`, `diagramio.auth.hashing.bulkhead=false`), tức là hành vi trước B5;
 - C5: giới hạn tần suất thật, bulkhead mặc định (một nửa số CPU: 1 phép băm cùng lúc trên 3 CPU của hệ thống được đo);
 - C5n2: như C5, bulkhead 2 (số CPU − 1, công thức của kế hoạch).
 
-W5 là W2 400 req/s cộng một cơn bão đăng nhập 100 lần/giây từ giây 60 tới giây 120 của pha đo: 40% dò mật khẩu từ 4 địa chỉ, 30% dò mật khẩu của 20 tài khoản từ 3.000 địa chỉ, 30% người dùng thật cùng đăng nhập. Thêm W2 400 req/s (không có bão) ở C4x1 và C5 để thấy chi phí của B5 khi không có bão. Khoảng 1,5 giờ với `REPS=2`.
+W5 là W2 400 req/s cộng một cơn bão 100 lần đăng nhập mỗi giây từ giây 60 tới giây 120 của pha đo. Bão gồm 40% dò mật khẩu từ 4 địa chỉ (stuffing), 30% dò mật khẩu của 20 tài khoản, mỗi lần một địa chỉ khác (spray), 30% người dùng thật cùng đăng nhập. Mỗi phép đo 2 lần.
 
-Cần trả lời: p95 của W2 trong bão tăng bao nhiêu so với trước bão (QA-R1: không quá 20%) ở từng cấu hình; mỗi tài khoản bị dò chịu bao nhiêu lần sai trước khi bị chặn (QA-R1: 5); bao nhiêu lần đăng nhập thật thành công, bao nhiêu nhận 503, và N = 1 hay N = 2 cân bằng tốt hơn giữa đăng nhập và các endpoint khác.
+Kiểm tra tính hợp lệ cảnh báo mấy điều, không điều nào là lỗi của bộ đo:
+- C4x1 ở W5: 122-152 lệnh Redis hết thời gian chờ và k6 dùng tới 0,86 CPU ở một lần lặp. Đây là hệ quả của sụp đổ: CPU hệ thống được đo bận 97%, k6 dùng hết 1.400 VU cho phép và gần như tất cả đang chờ response.
+- C5 r1 (cả W2 lẫn W5): một đợt chậm ngắn lúc chưa có bão (mục 9.4).
 
-Lần chạy thử (ma trận `quick` trong container Ubuntu trên máy dev, dữ liệu nhỏ, chỉ để kiểm tra bộ đo, không dùng làm số liệu) đã chạy hết kịch bản W5 ở cấu hình có giới hạn thật.
+### 9.2 W5: các endpoint khác trong lúc bão (QA-R1)
+
+p95 của W2 (không tính các lần đăng nhập của bão), trung vị hai lần lặp. "Trước" và "trong" là trung vị p95 của các ô 10 giây trong cửa sổ 60 giây: một đỉnh ngắn không liên quan (C5 r1, mục 9.4) đẩy p95 của cả cửa sổ trước bão lên 41 ms và làm phép so lệch. p95 của cả cửa sổ có trong [báo cáo](../../bench/results/20261201-131556-b5/report.md).
+
+| Cấu hình | p95 trước bão | p95 trong bão | p95 sau bão | Lỗi W2 trong bão | Request W2 không gửi được | CPU bận trước → trong bão |
+|---|---|---|---|---|---|---|
+| C4x1 (không B5) | 14,6 ms | **10.478 ms** | 3.822 ms | 0,51% | 20.386 | 46% → 97% |
+| C5 (bulkhead 1) | 15,7 ms | **31,3 ms** (30,4-32,3) | 12,2 ms | 0 | 128 | 49% → 82% |
+| C5n2 (bulkhead 2) | 14,2 ms | **45,4 ms** (29,4-61,5) | 19,8 ms | 0 | 636 | 46% → 96% |
+
+![W5: p95 của W2 theo từng 10 giây](../../bench/results/20261201-131556-b5/charts/storm_w5.png)
+
+- **Không có B5, hệ thống sụp.** App dành 2,7 nhân cho BCrypt: trung bình 147 phép băm chạy cùng lúc (tối đa 172), gần hết 200 luồng Tomcat. Request của W2 xếp hàng sau chúng nên PostgreSQL gần như ngồi không (0,42 → 0,11 nhân), còn Redis bị đói CPU nên lệnh hết thời gian chờ. p95 của W2 lên 7,8-11,7 giây suốt cơn bão, còn 9,7 giây ở 10 giây đầu sau bão và 2,3-2,8 giây ở 10 giây kế tiếp, rồi mới về 10-25 ms. Đăng nhập mất 17,8 giây (p95). Máy tạo tải chỉ gửi được khoảng 1.830 trong 6.000 lần đăng nhập của bão: khoảng 24 lần đăng nhập mỗi giây đã đủ chiếm hết 3 CPU.
+- **Có B5, không sụp.** p95 của W2 trong bão khoảng 31 ms (ô xấu nhất 67 ms, ngay 10 giây đầu bão khi hàng chờ của bulkhead mới đầy), không lỗi, và về bình thường ngay ô đầu tiên sau bão. CPU hệ thống được đo bận 82%: đúng một nhân cho BCrypt, khoảng 8,4 phép băm mỗi giây (khoảng 119 ms một lần trên máy này).
+- **Mức "tăng không quá 20%" chưa đạt:** p95 tăng khoảng gấp đôi (+106%, hai lần lặp +71% và +142%). Nguyên nhân là một trong ba CPU của hệ thống được đo dành cho băm mật khẩu, độ bận tăng từ 49% lên 82%, và ở mức bận đó thời gian chờ CPU kéo dài đuôi phân bố. Bulkhead theo số phép băm cùng lúc không xuống dưới 1 được. Muốn giữ +20% trên máy này, phần băm phải nhỏ hơn hẳn một nhân (cỡ 0,3 nhân, tức 2-3 lần đăng nhập mỗi giây mỗi instance). Hướng làm được ghi ở [ADR-0007](../adr/0007-bao-ve-dang-nhap.md): giới hạn tốc độ băm thay vì số phép băm cùng lúc, hoặc tách năng lực đăng nhập ra instance riêng. Khi mỗi instance có máy riêng và PostgreSQL ở máy khác, một nhân là phần nhỏ hơn nhiều so với ở đây.
+- **Bulkhead 2 nghiêng về đăng nhập.** Đăng nhập thật qua được 35% thay vì 21% (12,9 thay vì 8,4 phép băm mỗi giây), nhưng CPU bận 96% và p95 của W2 lên 45 ms (có ô 138 ms). Mặc định một nửa số CPU (1 trên 3 CPU) giữ các endpoint khác tốt hơn; công thức số CPU − 1 của kế hoạch nhường quá nhiều cho đăng nhập trên máy nhỏ.
+
+### 9.3 Các lần đăng nhập của cơn bão
+
+Tổng mỗi lần chạy (trung vị). 401 là mật khẩu đã được kiểm tra (tốn một phép băm), 429 bị giới hạn tần suất chặn trước khi băm, 503 là bulkhead đầy (chờ quá 1 giây, kèm `Retry-After: 1`).
+
+| Cấu hình | Loại | Số lần | 200 | 401 | 429 | 503 |
+|---|---|---|---|---|---|---|
+| C4x1 | dò từ 4 địa chỉ | 734 | 0 | 732 | 0 | 0 |
+| C4x1 | dò 20 tài khoản | 536 | 0 | 536 | 0 | 0 |
+| C4x1 | đăng nhập thật | 560 | 559 | 0 | 0 | 0 |
+| C5 | dò từ 4 địa chỉ | 2.396 | 0 | 22 | 2.240 | 134 |
+| C5 | dò 20 tài khoản | 1.804 | 0 | 100 | 1.076 | 628 |
+| C5 | đăng nhập thật | 1.791 | 384 | 0 | 0 | 1.406 |
+| C5n2 | dò từ 4 địa chỉ | 2.381 | 0 | 40 | 2.225 | 116 |
+| C5n2 | dò 20 tài khoản | 1.818 | 0 | 100 | 1.394 | 324 |
+| C5n2 | đăng nhập thật | 1.798 | 634 | 0 | 0 | 1.165 |
+
+- **Giới hạn theo email chặn đúng sau 5 lần** (QA-R1): 100 lần sai được kiểm tra cho 20 tài khoản, ở cả hai lần lặp của C5 lẫn C5n2. Không có B5, mỗi tài khoản bị thử 26,8 lần trong một phút, và chỉ ít vậy vì máy chủ trả lời chậm.
+- **Giới hạn theo địa chỉ chặn 94% lượt dò từ ít địa chỉ** trước khi băm. Số lần được qua (22 lần kiểm tra cộng 134 lần 503, khoảng 156) khớp với 4 địa chỉ × (20 lần ban đầu + 20 lần nạp lại trong 60 giây).
+- **Đăng nhập thật trả giá**: 21% thành công trong bão (p95 1,19 giây), 79% nhận 503 sau khi chờ 1 giây. Thiết kế chủ ý như vậy: năng lực băm của một instance có trần (khoảng 8 lần mỗi giây trên máy này), client gặp 503 thì thử lại theo `Retry-After`. Các lần 503 không bị tính là đăng nhập sai.
+- Các trường hợp 429 trả về ngay, không tốn phép băm hay truy vấn nào. p95 của nhóm dò nằm quanh 1 giây là do vài phần trăm lượt qua được giới hạn rồi phải chờ bulkhead.
+
+### 9.4 Chi phí khi không có bão (W2 400 req/s)
+
+| Cấu hình | p95 | p99 | CPU app | SQL/request |
+|---|---|---|---|---|
+| C4x1 | 13,5 ms (12,6-14,5) | 39,4 ms | 0,66 nhân | 0,65 |
+| C5, lần lặp 2 | 13,0 ms | 39,3 ms | 0,67 nhân | 0,65 |
+| C5, lần lặp 1 | 32,9 ms | 259,8 ms | 0,75 nhân | 0,65 |
+
+B5 không tốn gì đo được khi không có bão: lần lặp 2 của C5 trùng C4x1. Hai cấu hình chạy cùng một jar. Trong pha đo của W2 không có lần đăng nhập nào, và filter giới hạn chỉ xét ba đường dẫn đăng nhập, đăng ký, refresh.
+
+Lần lặp 1 của C5 có một đợt chậm trong khoảng 10 giây đầu pha đo: CPU app (1,2-1,4 nhân) và PostgreSQL (0,7-0,9 nhân) cùng gấp đôi bình thường, p50 lên tới 136 ms, 1.025 request không gửi được, rồi tự hết. Lần W5 r1 của C5 cũng có một đợt như vậy ở giây 16-20, trước bão. Không có lần đăng nhập nào lúc đó, nên đây không phải chi phí của B5. Nguyên nhân chưa xác định được: GC dừng lâu nhất 68 ms, steal dưới 0,3%, không có checkpoint; autovacuum của bảng `diagrams` chạy một lần trong mọi lần chạy nhưng không ghi lại thời điểm.
+
+### 9.5 Kiểm lại chỗ sửa Nginx của B4
+
+C4x1 của phiên này trùng cấu hình C4x1 của `b4` (một instance sau Nginx, cache hai tầng, pool 12, heap 2 GB), chỉ khác bản sửa `client_body_buffer_size 4m` (mục 8.4) và mã B5 đang tắt.
+
+| | Cảnh báo "client request body is buffered" mỗi lần chạy | W2 400 req/s: p95 | p99 |
+|---|---|---|---|
+| `b4`, C4x1 | 1.926-3.385 | 15,5-15,8 ms | 53,9-54,0 ms |
+| `b5`, C4x1 | **0** (cả 10 lần chạy của phiên) | 12,6-14,5 ms | **34,6-44,3 ms** |
+| `b4`, C3 (app nghe thẳng, để so) | – | 10,8-13,0 ms | 34,5-47,9 ms |
+
+Bậc 40 ms của PUT qua Nginx đã biến mất; p99 sau Nginx về ngang app nghe thẳng. Hai phiên khác ngày nhưng cùng loại máy, nên so mức độ là hợp lý; con số chính xác chỉ so trong một phiên.
 
 ## 10. Giới hạn
 
 - Hai lần lặp cho mỗi phép đo (khoảng min-max chỉ có hai điểm); chọn để vừa một phiên Kaggle 12 giờ.
 - Số của C3, và một phần của C2, ở phiên `b12` chịu ảnh hưởng của lỗi ở mục 6.1 và warm-up ngắn ở mục 6.2. Mục 7.2 có số đo lại.
 - Kết luận chỉ đúng trên một máy 4 vCPU, nơi app, PostgreSQL và Redis dùng chung 3 CPU. Ở đó Redis cạnh tranh CPU với chính app. Trên máy riêng cho Redis, chi phí của C3 sẽ khác.
+- W5 chạy một instance: bulkhead giới hạn một JVM, nên trên một máy nhiều instance thì trần nhân lên. Cơn bão là tổng hợp (ba loại client với tỉ lệ cố định); tỉ lệ khác cho số khác, nhưng cơ chế (ai bị 429, ai bị 503, CPU dành cho băm) không đổi.
 - SLO p95 ≤ 100 ms không hợp với W3 (PUT 1 MB đã gần 150 ms). Báo cáo dùng thêm "phục vụ kịp tới" cho W3.
 - Máy ảo Kaggle có thể bị chiếm CPU giữa phiên (steal tới 10,6% trong phiên `b3`). Kiểm tra tính hợp lệ chỉ cảnh báo khi steal trung bình cả pha đo vượt 5%, nên những đợt ngắn vẫn lọt qua. Khi một chênh lệch nhỏ (dưới 10%) quan trọng, cần xem CPU k6 cho mỗi request như một tiến trình đối chứng (mục 7.3).
 
 ## 11. Việc tiếp theo
 
-1. B5: phiên `b5` ở tag `v2.5-b5` (mục 9), rồi ghi kết quả vào mục 9 và [ADR-0007](../adr/0007-bao-ve-dang-nhap.md).
-2. B4: phiên `b4r` ở tag `v2.4.1` (mục 8.5), rồi ghi kết quả vào mục 8 và [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md).
-3. B6: xuất PNG/SVG/PDF qua hàng đợi và worker riêng, W6.
+1. B6: xuất PNG/SVG/PDF qua hàng đợi và worker riêng, W6.
+2. Lượt đo cuối của pha 2 (C0 so với C-final) có thêm số cho chỗ sửa 2, 3 của B4 (mục 8.5).
+3. Tùy chọn cho B5 (mục 9.2): giới hạn tốc độ băm mật khẩu thay cho số phép băm cùng lúc, nếu cần giữ các endpoint khác trong mức +20% khi có bão.
 4. Tùy chọn: ma trận `tune` (pool Hikari 20, virtual threads). Phiên `b3` cho thấy pool 10 thừa ở 400 req/s: trung bình 0,7-1,0 kết nối đang dùng, không request nào phải chờ. Vì vậy B4 dùng tổng 12 kết nối chia đều cho các instance (12, 6, 4).

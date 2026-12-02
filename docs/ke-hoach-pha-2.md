@@ -639,9 +639,9 @@ Báo cáo kết quả trình bày mọi bài toán theo cùng một khung: kịc
 - [x] B4: Nginx (cấu hình dùng chung cho compose, Kaggle, test), tắt êm và probe, `docker-compose.scale.yml`, khởi động lại cuốn chiếu, bộ đo nhiều instance, W7 và W7r ([ADR-0006](adr/0006-mo-rong-ngang-san-sang.md), tag `v2.4-b4`)
   - [x] Số đo trên Kaggle (ma trận `b4`, [kết quả](pha-2/ket-qua.md) mục 8): một instance chết chỉ mất 1 request, ổn định lại sau 1 giây (QA-A1 đạt); sức chứa giảm khi thêm instance trên một máy (QA-S1 không đạt, giải thích được)
   - [x] Sửa ba chỗ phiên `b4` tìm ra: body của Nginx trong bộ nhớ (PUT chậm 40 ms), chờ JVM ấm khi khởi động lại cuốn chiếu, heap riêng cho mỗi instance (tag `v2.4.1`)
-  - [ ] Đo lại (ma trận `b4r`)
+  - [x] Kiểm lại chỗ sửa Nginx ở phiên `b5` (cấu hình C4x1 trùng `b4`): không còn body ra file tạm, p99 54 → 35-44 ms. Chỗ sửa 2, 3 (3 instance) để lượt đo cuối; ma trận `b4r` vẫn có nếu cần đo riêng
 - [x] B5: giới hạn tần suất theo địa chỉ và theo email (token bucket, Redis khi nhiều instance), chỉ tin `X-Forwarded-For` từ proxy tin cậy, bulkhead BCrypt, họ refresh token và phát hiện dùng lại, W5 ([ADR-0007](adr/0007-bao-ve-dang-nhap.md), tag `v2.5-b5`)
-  - [ ] Số đo trên Kaggle (ma trận `b5`)
+  - [x] Số đo trên Kaggle (phiên `b5`, [kết quả](pha-2/ket-qua.md) mục 9): bão đăng nhập không còn làm sụp hệ thống (p95 các endpoint khác 10,5 giây → 31 ms, hết lỗi), chặn đúng sau 5 lần sai; mức tăng p95 ≤ 20% của QA-R1 chưa đạt (+106%) vì một trong ba CPU dành cho băm; giữ bulkhead mặc định 1 trên 3 CPU
 - [ ] `ArchitectureTest` mở rộng; `AGENTS.md` cập nhật quy tắc pha 2
 
 **Should**

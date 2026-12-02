@@ -306,10 +306,23 @@ Kết quả B4 (phiên `b4`, [ket-qua.md](docs/pha-2/ket-qua.md) mục 8):
 
 - Sẵn sàng đạt: một instance chết đột ngột ở 400 req/s chỉ làm mất đúng request POST đang chạy trên nó, 1 giây sau hệ thống phục vụ bình thường; khởi động lại cuốn chiếu không mất request nào.
 - Trên một máy 3 CPU, thêm instance làm sức chứa giảm (800 req/s ở một app, 600-700 ở 3 instance chia nhau CPU và 2 GB heap), đúng như kế hoạch dự báo.
-- Phiên đo tìm ra ba chỗ phải sửa, đã sửa và chờ đo lại (`b4r`):
+- Phiên đo tìm ra ba chỗ phải sửa, đều đã sửa:
   - Nginx ghi body trên 16 KB ra file tạm, làm PUT chậm thêm 40 ms.
   - Khởi động lại cuốn chiếu không chờ JVM ấm, nên p99 lên tới 12 giây.
   - Heap chia nhỏ làm G1 phải Full GC.
+
+  Chỗ sửa thứ nhất đã kiểm lại ở phiên `b5`: không còn body nào ra file tạm, p99 sau Nginx từ 54 xuống 35-44 ms.
+
+Kết quả B5 (phiên `b5`, [ket-qua.md](docs/pha-2/ket-qua.md) mục 9), W2 400 req/s cộng 100 lần đăng nhập mỗi giây trong 60 giây:
+
+| | Không có B5 | B5, bulkhead 1 (mặc định) | B5, bulkhead 2 |
+|---|---|---|---|
+| p95 các endpoint khác trước → trong bão | 15 ms → **10,5 giây** | 16 → **31 ms** | 14 → **45 ms** |
+| Lỗi các endpoint khác trong bão | 0,5% | 0 | 0 |
+| Lần sai được kiểm tra mỗi tài khoản bị dò | 26,8 | **5** | **5** |
+| Đăng nhập thật thành công trong bão | 100%, p95 17,8 giây | 21% (còn lại 503 kèm `Retry-After`) | 35% |
+
+Bão đăng nhập không còn làm sụp hệ thống và dò mật khẩu bị chặn đúng thiết kế. Mức "p95 tăng không quá 20%" của QA-R1 chưa đạt: một trong ba CPU của máy đo dành cho băm mật khẩu nên p95 vẫn tăng gấp đôi, dù vẫn dưới SLO 100 ms. Khi không có bão, B5 không tốn gì đo được.
 
 Số đo pha 1 (Locust trên Kaggle, commit `ca41f27`) được giữ trong [docs/pha-1/kiem-thu-tai-locust.md](docs/pha-1/kiem-thu-tai-locust.md) để tham khảo. Không so trực tiếp với pha 2: Locust, app và CSDL dùng chung CPU, kịch bản 100% ghi trên CSDL gần rỗng. Cùng chuỗi request ở 10 người dùng, Locust chỉ đẩy được 330 req/s còn k6 đẩy được 1.503 req/s, tức là số pha 1 chủ yếu đo giới hạn của công cụ tạo tải.
 
@@ -330,8 +343,8 @@ Kế hoạch chi tiết: [docs/ke-hoach-pha-2.md](docs/ke-hoach-pha-2.md).
 | B2 | Đường đọc sơ đồ luôn chạm CSDL; client mở lại vẫn nhận lại toàn bộ nội dung | Xong, đã đo; sửa 2 lỗi phiên đo phát hiện, đo lại ở `b3`: không còn 409 sai | [0003](docs/adr/0003-cache-hai-tang-etag.md) |
 | B3 | Mọi request có `X-Share-Token` đều tra CSDL, trong khi thu hồi phải có hiệu lực ngay | Xong, đã đo: SQL mỗi request của W2 −20% | [0004](docs/adr/0004-cache-token-chia-se.md) |
 | Rà soát | Gia cố sau B3: giới hạn body, khởi động khi Redis chết, bộ nhớ cache, CI, image | Xong | [0005](docs/adr/0005-ra-soat-gia-co-sau-b3.md) |
-| B4 | Chạy nhiều instance sau Nginx, tắt máy êm, sẵn sàng khi một instance chết | Xong, đã đo: một instance chết chỉ mất 1 request, ổn định lại sau 1 giây; 3 chỗ sửa sau phiên đo, chờ đo lại (`b4r`) | [0006](docs/adr/0006-mo-rong-ngang-san-sang.md) |
-| B5 | Đăng nhập (BCrypt) chiếm hết CPU, không chống dò mật khẩu, refresh token bị đánh cắp vẫn dùng được | Xong, chờ đo (`b5`): giới hạn tần suất theo địa chỉ và theo email, bulkhead cho BCrypt, họ refresh token | [0007](docs/adr/0007-bao-ve-dang-nhap.md) |
+| B4 | Chạy nhiều instance sau Nginx, tắt máy êm, sẵn sàng khi một instance chết | Xong, đã đo: một instance chết chỉ mất 1 request, ổn định lại sau 1 giây; 3 chỗ sửa sau phiên đo, chỗ sửa Nginx đã kiểm lại ở phiên `b5` | [0006](docs/adr/0006-mo-rong-ngang-san-sang.md) |
+| B5 | Đăng nhập (BCrypt) chiếm hết CPU, không chống dò mật khẩu, refresh token bị đánh cắp vẫn dùng được | Xong, đã đo: bão đăng nhập không còn làm sụp hệ thống (p95 các endpoint khác 10,5 giây → 31 ms), chặn đúng sau 5 lần sai; mức tăng p95 ≤ 20% chưa đạt trên máy 3 CPU | [0007](docs/adr/0007-bao-ve-dang-nhap.md) |
 | B6 | Xuất PNG/SVG/PDF qua hàng đợi và worker riêng | Chưa làm | |
 | B7 | Lưu phiên bản hiệu quả (khử trùng lặp, nén) | Chưa làm | |
 | B8 | Cộng tác thời gian thực theo thao tác (tùy chọn) | Chưa làm | |

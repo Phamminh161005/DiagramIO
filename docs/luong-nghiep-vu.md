@@ -9,6 +9,7 @@ Tài liệu này mô tả các luồng xử lý chính của DiagramIO. Những 
 5. [Lưu phiên bản (snapshot)](#5-lưu-phiên-bản-snapshot)
 6. [Khôi phục phiên bản](#6-khôi-phục-phiên-bản)
 7. [Vòng đời link chia sẻ](#7-vòng-đời-link-chia-sẻ)
+8. [Xuất sơ đồ qua hàng đợi](#8-xuất-sơ-đồ-qua-hàng-đợi)
 
 Trong các sơ đồ, ô bo tròn màu xanh lá là điểm bắt đầu hoặc kết thúc thành công, hình chữ nhật màu xanh dương là bước xử lý, hình thoi màu vàng là điều kiện và ô bo tròn màu đỏ là kết thúc bằng lỗi. Các đường dẫn trong tài liệu viết gọn, bỏ tiền tố `/api/v1`. Khi có lỗi, API trả về JSON gồm `timestamp`, `status`, `error`, `message`, `path` và dữ liệu không bị thay đổi. Các sơ đồ là file `.drawio.svg` trong thư mục [diagrams](diagrams), mở bằng draw.io (bản web, desktop hoặc extension của VS Code) là sửa được.
 
@@ -18,8 +19,8 @@ Trong các sơ đồ, ô bo tròn màu xanh lá là điểm bắt đầu hoặc 
 | 401 | Chưa xác thực: không có JWT hoặc token chia sẻ hợp lệ, sai email/mật khẩu, refresh token không dùng được; bị từ chối trên một sơ đồ khi không có tài khoản lẫn link của sơ đồ đó |
 | 403 | Đã biết người gọi là ai (có tài khoản, hoặc có link của chính sơ đồ đó) nhưng không đủ quyền với sơ đồ |
 | 404 | Không tìm thấy sơ đồ, phiên bản, link, hoặc token chia sẻ đã bị thu hồi |
-| 409 | Xung đột: version sơ đồ đã thay đổi, email hoặc username đã tồn tại |
-| 429 | Quá giới hạn tần suất: quá nhiều lần đăng nhập, đăng ký hay refresh token từ một địa chỉ, hoặc quá nhiều lần đăng nhập sai với một email; kèm `Retry-After` (số giây nên chờ) |
+| 409 | Xung đột: version sơ đồ đã thay đổi, email hoặc username đã tồn tại, tải file xuất khi job chưa xong hoặc đã lỗi |
+| 429 | Quá giới hạn tần suất: quá nhiều lần đăng nhập, đăng ký hay refresh token từ một địa chỉ, quá nhiều lần đăng nhập sai với một email, hoặc quá nhiều job xuất chưa xong; kèm `Retry-After` (số giây nên chờ) |
 | 503 | Tạm thời không phục vụ được một cách an toàn: quá nhiều phép băm mật khẩu đang chạy cùng lúc, hoặc không đổi được link chia sẻ vì cache dùng chung không phản hồi; kèm `Retry-After`, dữ liệu giữ nguyên |
 
 ---
@@ -46,7 +47,7 @@ Mỗi request đi qua hai filter trước khi tới controller: filter JWT, sau 
 
 Endpoint: các endpoint thao tác trên một sơ đồ.
 
-Toàn bộ luật quyền nằm trong `domain/access/Caller` (`canView`, `canViewHistory`, `canEdit`, `canManage`). Service không gọi trực tiếp các hàm này mà gọi `DiagramAccess` với mức quyền cần (`VIEW`, `VIEW_HISTORY`, `EDIT`, `MANAGE`), nên không cần biết người gọi dùng JWT hay link chia sẻ, và mọi module trả cùng mã lỗi 404/401/403. Kiểm tra quyền chỉ đọc chủ, cờ công khai và version của sơ đồ, không đọc `data`.
+Toàn bộ luật quyền nằm trong `domain/access/Caller` (`canView`, `canViewHistory`, `canEdit`, `canManage`, `canExport`). Service không gọi trực tiếp các hàm này mà gọi `DiagramAccess` với mức quyền cần (`VIEW`, `VIEW_HISTORY`, `EDIT`, `MANAGE`, `EXPORT`), nên không cần biết người gọi dùng JWT hay link chia sẻ, và mọi module trả cùng mã lỗi 404/401/403. Kiểm tra quyền chỉ đọc chủ, cờ công khai và version của sơ đồ, không đọc `data`.
 
 ![Phân quyền theo Caller](diagrams/2-phan-quyen.drawio.svg)
 
@@ -54,6 +55,7 @@ Toàn bộ luật quyền nằm trong `domain/access/Caller` (`canView`, `canVie
 - Ô "Lỗi 403" là trường hợp đã biết người gọi nhưng không đủ quyền. Nếu endpoint bắt buộc đăng nhập mà người gọi chưa xác thực thì trả 401 ngay từ bước xác thực (mục 1).
 - Sơ đồ công khai không mở lịch sử phiên bản cho người ngoài. Chủ sơ đồ có thể đã xóa thông tin nhạy cảm trước khi công khai, nhưng các snapshot cũ vẫn còn giữ thông tin đó.
 - Link của sơ đồ A không có tác dụng gì với sơ đồ B.
+- `EXPORT` (xuất sơ đồ, mục 8) là xem được sơ đồ **và** có tài khoản hoặc link của chính sơ đồ đó: khách xem được sơ đồ công khai nhưng xuất thì nhận 401, vì mỗi lần xuất tạo một việc nặng và chép cả nội dung sơ đồ vào CSDL.
 
 ## 3. Làm mới token (rotation)
 
@@ -128,3 +130,37 @@ Chia sẻ hoạt động giống Google Docs: chủ sơ đồ tạo link với q
 - Thu hồi xóa hẳn link, nên từ request sau mở link sẽ nhận 404 và header `X-Share-Token` bị bỏ qua. Điều này giữ nguyên khi có cache token và khi chạy nhiều instance: trước khi thu hồi hay đổi quyền, link được đánh dấu "đang đổi" trên cache dùng chung; nếu không đánh dấu được (Redis lỗi) thì thao tác trả 503 và link giữ nguyên, thay vì báo đã thu hồi trong khi instance khác còn cho token đi qua.
 - Người dùng link mà không đăng nhập thì `updated_by` và `created_by` để NULL. Nhiều người dùng chung một link thì không phân biệt được ai với ai; việc này để sang pha 2, khi làm cộng tác thời gian thực.
 - Chỉ chủ sơ đồ quản lý được link. Các endpoint `/shares` cần tài khoản, nên người chỉ cầm link (kể cả link edit) nhận 401; người đăng nhập nhưng không phải chủ nhận 403.
+
+## 8. Xuất sơ đồ qua hàng đợi
+
+Endpoint: `POST /diagrams/{id}/exports` (yêu cầu), `GET /exports/{jobId}` (trạng thái), `GET /exports/{jobId}/file` (tải file).
+
+Vẽ một sơ đồ lớn thành PNG hay PDF tốn từ vài trăm ms tới vài giây CPU. Nếu vẽ ngay trong request thì luồng xử lý request bị giữ suốt lúc vẽ và mọi request khác chậm theo. Vì vậy API chỉ ghi yêu cầu vào hàng đợi rồi trả ngay; một tiến trình worker riêng vẽ và lưu file ([ADR-0008](adr/0008-xuat-so-do-bat-dong-bo.md)).
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as API
+    participant DB as PostgreSQL
+    participant W as Worker
+    C->>A: POST /diagrams/{id}/exports {format: png}
+    A->>DB: kiểm tra quyền EXPORT, đếm job chưa xong
+    A->>DB: INSERT export_jobs ... SELECT title, version, data FROM diagrams
+    A-->>C: 202, Location: /exports/{jobId}, Retry-After: 1
+    DB-->>W: NOTIFY export_jobs (hoặc worker tự hỏi lại sau 1 giây)
+    W->>DB: lấy job: UPDATE ... SET status = running, locked_until = now() + 60 s (FOR UPDATE SKIP LOCKED)
+    W->>W: vẽ PNG (không giữ kết nối hay khóa nào)
+    W->>DB: lưu file, status = done (chỉ khi vẫn là lần thử của mình)
+    C->>A: GET /exports/{jobId}
+    A-->>C: 200 {status: done, downloadUrl}
+    C->>A: GET /exports/{jobId}/file
+    A-->>C: 200 image/png
+```
+
+- `format` là `svg`, `png`, `pdf` hoặc `json` (sai thì 400). Quyền là `EXPORT` (mục 2): không có tài khoản lẫn link của sơ đồ thì 401, có mà không xem được sơ đồ thì 403, sơ đồ không có thì 404.
+- Mỗi người có tối đa 5 job chưa xong (người chỉ cầm link: tính theo sơ đồ); quá thì 429 kèm `Retry-After`.
+- Job chép tên, version và nội dung sơ đồ ngay trong CSDL lúc yêu cầu, nên file đúng nội dung lúc đó (`renderedVersion`) dù sơ đồ bị sửa ngay sau; nội dung không đi qua app.
+- Client hỏi trạng thái theo `Retry-After`. `status` đi từ `queued` sang `running` rồi `done` (kèm `downloadUrl`) hoặc `failed` (kèm `error`). Tải file khi chưa xong hoặc đã lỗi thì 409. Mỗi lần hỏi trạng thái hay tải file đều kiểm tra lại quyền: link bị thu hồi hay sơ đồ thôi công khai thì job cũ cũng không đọc được nữa.
+- Nhiều worker cùng lấy việc mà không bao giờ trùng job (`FOR UPDATE SKIP LOCKED`). Worker chết giữa lúc vẽ thì job ở lại `running` tới hết hạn giữ việc (60 giây), rồi worker khác lấy lại; kết quả muộn của worker cũ (nếu nó chỉ chậm chứ chưa chết) bị bỏ vì số lần thử đã khác. Vẽ lỗi thì thử lại, tối đa 3 lần, rồi `failed`.
+- File được giữ 24 giờ rồi bị dọn cùng job; xóa sơ đồ xóa luôn các job của nó.
+- Bản đồng bộ `GET /diagrams/{id}/export?format=png` vẽ ngay trong request; chỉ có khi server chạy `diagramio.export.mode=sync`, dùng để đo so sánh với bản hàng đợi. Ở mỗi chế độ, các endpoint của chế độ kia trả 404.

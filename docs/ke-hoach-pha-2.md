@@ -256,7 +256,7 @@ flowchart LR
 | `DiagramVersionRepository`, thêm `snapshotCurrent`, `restoreFrom`, `findSummaries` | Adapter SQL | B1, B7 |
 | `DiagramShareRepository` | `CachingShareRepository` (decorator) | B3 |
 | `PasswordHasher` | `BoundedPasswordHasher` (decorator) | B5 |
-| `ExportJobRepository`, `DiagramRenderer` | `JdbcExportJobRepository`, `SvgRenderer`, `PngRenderer`, `PdfRenderer` | B6 |
+| `ExportJobRepository`, `DiagramRenderer` | `JdbcExportJobRepository`, `FormatRenderer` (`SvgRenderer`; `RasterRenderer` cho PNG, PDF qua PDFBox) | B6 |
 | `DiagramEventPublisher` | `RedisDiagramEventPublisher` (chạy sau commit) | B8, dùng lại để hủy cache L1 của B2 |
 | Không có (filter, interceptor) | `RateLimitFilter`, STOMP `ChannelInterceptor` | B5, B8 |
 
@@ -645,7 +645,8 @@ Báo cáo kết quả trình bày mọi bài toán theo cùng một khung: kịc
 - [ ] `ArchitectureTest` mở rộng; `AGENTS.md` cập nhật quy tắc pha 2
 
 **Should**
-- [ ] B6: export đồng bộ và bất đồng bộ, hàng đợi PostgreSQL, worker riêng, W6
+- [x] B6: export đồng bộ và bất đồng bộ, hàng đợi PostgreSQL (`FOR UPDATE SKIP LOCKED`, hạn giữ việc, fencing token, thử lại rồi dead-letter, `LISTEN/NOTIFY` cộng hỏi định kỳ), worker là tiến trình riêng (profile `worker`), SVG, PNG, PDF, JSON, W6 và W6k ([ADR-0008](adr/0008-xuat-so-do-bat-dong-bo.md), tag `v2.6-b6`)
+  - [ ] Số đo trên Kaggle (phiên `b6`, [kết quả](pha-2/ket-qua.md) mục 10)
 - [ ] B7: khử trùng lặp, LZ4, đo dung lượng
 
 **Could**

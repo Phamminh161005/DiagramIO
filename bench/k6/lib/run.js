@@ -5,8 +5,10 @@ import { Gauge } from 'k6/metrics';
 import {
   ABORT_ERROR_RATE, ABORT_P95_MS, MAX_VUS, MEASURE, MODE, OUT, PRE_VUS, RAMP_FROM, RATE, RATE_MAX, RATE_START,
   RATE_STEP, RUN_CONFIG, SETTLE, SLOT, STEP, STORM_KINDS, STORM_OUTCOMES, STORM_RATE, VUS, WARMUP, WARMUP_RAMP,
+  EXPORT_COUNT, EXPORT_OUTCOMES, WINDOW,
 } from './config.js';
-import { stormScenario, stormSummaryLines, stormWindow } from './storm.js';
+import { stormScenario, stormSummaryLines } from './storm.js';
+import { exportScenario, exportSummaryLines } from './exports.js';
 
 // Thời điểm kịch bản bắt đầu (ms từ epoch), để đối chiếu với số liệu phía server theo thời gian
 const scenarioStart = new Gauge('scenario_start_ms');
@@ -68,7 +70,15 @@ function scenario() {
   };
 }
 
-/** Tên ô thời gian thứ k của pha đo (W5): t00, t01... */
+/** Cửa sổ của một thời điểm trong pha đo (giây kể từ đầu pha đo): trước, trong, sau sự kiện (W5, W6). */
+function eventWindow(secondsIntoMeasure) {
+  if (secondsIntoMeasure < WINDOW.at) {
+    return 'before';
+  }
+  return secondsIntoMeasure < WINDOW.at + WINDOW.duration ? 'during' : 'after';
+}
+
+/** Tên ô thời gian thứ k của pha đo (W5, W6): t00, t01... */
 function slotName(k) {
   return `t${pad2(k)}`;
 }
@@ -97,8 +107,8 @@ function thresholds(ops) {
       t[`http_reqs{phase:measure,op:${op}}`] = ['count>=0'];
     }
   }
-  if (STORM_RATE > 0) {
-    // W5: request của W2 trước, trong, sau cơn bão và theo từng ô SLOT giây; kết quả đăng nhập của cơn bão
+  if (WINDOW) {
+    // W5, W6: request của W2 trước, trong, sau sự kiện và theo từng ô SLOT giây
     for (const w of ['before', 'during', 'after']) {
       t[`http_req_duration{phase:measure,window:${w}}`] = compute;
       t[`http_req_failed{phase:measure,window:${w}}`] = ['rate>=0'];
@@ -108,6 +118,10 @@ function thresholds(ops) {
       t[`http_req_duration{phase:measure,slot:${slotName(k)}}`] = compute;
       t[`http_req_failed{phase:measure,slot:${slotName(k)}}`] = ['rate>=0'];
     }
+    t['dropped_iterations{scenario:main}'] = ['count>=0'];
+  }
+  if (STORM_RATE > 0) {
+    // W5: kết quả đăng nhập của cơn bão
     for (const kind of STORM_KINDS) {
       t[`http_req_duration{phase:storm,kind:${kind}}`] = compute;
       for (const outcome of STORM_OUTCOMES) {
@@ -115,8 +129,19 @@ function thresholds(ops) {
       }
     }
     t['http_req_duration{phase:storm,kind:rush,status:200}'] = compute;
-    t['dropped_iterations{scenario:main}'] = ['count>=0'];
     t['dropped_iterations{scenario:storm}'] = ['count>=0'];
+  }
+  if (EXPORT_COUNT > 0) {
+    // W6: thời gian từ lúc yêu cầu tới lúc có file, kết quả từng yêu cầu, request của đợt xuất theo loại
+    t.export_duration = compute;
+    for (const outcome of EXPORT_OUTCOMES) {
+      t[`export_jobs{outcome:${outcome}}`] = ['count>=0'];
+    }
+    for (const kind of ['request', 'poll', 'download']) {
+      t[`http_req_duration{phase:export,kind:${kind}}`] = compute;
+      t[`http_reqs{phase:export,kind:${kind}}`] = ['count>=0'];
+    }
+    t['dropped_iterations{scenario:exports}'] = ['count>=0'];
   }
   return t;
 }
@@ -126,6 +151,10 @@ export function buildOptions(ops) {
   const storm = stormScenario();
   if (storm) {
     scenarios.storm = storm;
+  }
+  const exportBurst = exportScenario();
+  if (exportBurst) {
+    scenarios.exports = exportBurst;
   }
   return {
     scenarios,
@@ -151,10 +180,10 @@ export function phaseTags() {
   if (elapsed < WARMUP) {
     return { phase: 'warmup' };
   }
-  if (STORM_RATE > 0) {
+  if (WINDOW) {
     const intoMeasure = elapsed - WARMUP;
     return {
-      phase: 'measure', window: stormWindow(intoMeasure),
+      phase: 'measure', window: eventWindow(intoMeasure),
       slot: slotName(Math.min(Math.floor(intoMeasure / SLOT), Math.ceil(MEASURE / SLOT) - 1)),
     };
   }
@@ -203,6 +232,7 @@ function textSummary(data, ops) {
     }
   }
   lines.push(...stormSummaryLines(data.metrics));
+  lines.push(...exportSummaryLines(data.metrics));
   return lines.join('\n') + '\n';
 }
 

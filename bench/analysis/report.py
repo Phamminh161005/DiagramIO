@@ -31,6 +31,10 @@ WARM_DRIFT_LIMIT = 0.25       # CPU app đầu pha đo cao hơn cuối pha đo q
 QA_R1_LIMIT = 0.20            # W5 (B5): p95 của W2 trong lúc bão tăng không quá 20% so với trước bão
 STORM_KINDS = ("stuffing", "spray", "rush")
 STORM_OUTCOMES = ("ok", "rejected", "limited", "busy", "error")
+QA_P4_LIMIT = 0.20            # W6 (B6): p95 của W2 trong đợt xuất tăng không quá 20%, mọi yêu cầu xuất đều có file
+EXPORT_OUTCOMES = ("done", "failed", "rejected", "timeout")
+EXPORT_KINDS = ("request", "poll", "download")
+RESTARTS = ("kill", "rolling")   # sự cố của W7 làm một instance khởi động lại (worker-kill của W6k thì không)
 
 # Bảng màu phân loại theo thứ tự cố định (đã kiểm tra mù màu cho 3 màu đầu), mực chữ và nền biểu đồ
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
@@ -307,6 +311,17 @@ def run_metrics(run: Run) -> dict:
                  w5_hash_rejected=st.get("hash_rejected"), w5_hash_active_max=st.get("hash_active_max"),
                  w5_slot_before=st.get("slot_median_before"), w5_slot_during=st.get("slot_median_during"),
                  w5_slot_increase=st.get("slot_increase"), w5_sut_busy_during=st.get("sut_busy_during"))
+    m["exports"] = export_metrics(run)
+    if m["exports"]:
+        ex = m["exports"]
+        m.update(w6_p95_before=ex["windows"]["before"]["p95"], w6_p95_during=ex["windows"]["during"]["p95"],
+                 w6_p95_after=ex["windows"]["after"]["p95"], w6_increase=ex["increase"],
+                 w6_slot_increase=ex.get("slot_increase"), w6_done=ex["outcomes"]["done"],
+                 w6_requested=ex["config"]["count"], w6_duration_p50=ex["duration"]["p50"],
+                 w6_duration_p95=ex["duration"]["p95"], w6_duration_max=ex["duration"]["max"],
+                 w6_queued_max=ex["queued_s"]["max"], w6_render_p50=ex["render_s"]["p50"],
+                 w6_retried_jobs=ex.get("retried_jobs"), w6_jobs_per_min=ex.get("jobs_per_min"),
+                 w6_cpu_worker=ex.get("cpu_worker_during"), w6_tomcat_busy_max=ex.get("tomcat_busy_max_during"))
 
     if run.mode == "capacity":
         m["steps"] = capacity_steps(run)
@@ -316,20 +331,48 @@ def run_metrics(run: Run) -> dict:
     return m
 
 
+def event_windows(run: Run, at: float, duration: float, slot: int) -> dict:
+    """W5, W6: request của W2 trước, trong, sau sự kiện (từ giây at tới at + duration của pha đo), p95 theo từng ô slot
+    giây, CPU app và CPU bận của hệ thống được đo trước và trong sự kiện."""
+    ev: dict = {"windows": {}}
+    for w in ("before", "during", "after"):
+        d = f"http_req_duration{{phase:measure,window:{w}}}"
+        ev["windows"][w] = {"p50": run.value(d, "med"), "p95": run.value(d, "p(95)"), "p99": run.value(d, "p(99)"),
+                            "count": run.value(f"http_reqs{{phase:measure,window:{w}}}", "count", 0) or 0,
+                            "err": run.value(f"http_req_failed{{phase:measure,window:{w}}}", "rate", 0.0) or 0.0}
+    before, during = ev["windows"]["before"]["p95"], ev["windows"]["during"]["p95"]
+    ev["increase"] = during / before - 1 if before and during is not None else None
+    ev["dropped_main"] = run.value("dropped_iterations{scenario:main}", "count", 0) or 0
+    n = -(-run.measure // slot) if run.measure else 0
+    ev["slot_s"] = slot
+    ev["slots"] = [run.value(f"http_req_duration{{phase:measure,slot:t{k:02d}}}", "p(95)") for k in range(n)]
+    # Trung vị p95 của các ô 10 giây trong mỗi cửa sổ: một đỉnh ngắn không liên quan tới sự kiện (phiên b5: một ô 272 ms
+    # trước bão ở C5 r1, cùng lúc CPU app và PostgreSQL vọt lên khi chưa có lần đăng nhập nào) không đổi được kết luận
+    windows = {"before": (0, at), "during": (at, at + duration), "after": (at + duration, run.measure)}
+    for name, (lo, hi) in windows.items():
+        inside = [v for k, v in enumerate(ev["slots"]) if v is not None and lo <= k * slot < hi]
+        ev[f"slot_median_{name}"] = statistics.median(inside) if inside else None
+    b, d = ev["slot_median_before"], ev["slot_median_during"]
+    ev["slot_increase"] = d / b - 1 if b and d is not None else None
+    window = run.window
+    if window:
+        spans = {"before": (window[0], window[0] + at), "during": (window[0] + at, window[0] + at + duration)}
+        sut = [c for c in str(run.meta.get("sut_cpus", "")).split(",") if c != ""]
+        for name, span in spans.items():
+            ev[f"cpu_app_{name}"] = run.proc_mean("cpu_cores", "app", span)
+            busy = [v for v in (run.proc_mean("cpu_busy_pct", f"cpu{c}", span) for c in sut) if v is not None]
+            ev[f"sut_busy_{name}"] = statistics.fmean(busy) if busy else None
+    return ev
+
+
 def storm_metrics(run: Run) -> dict | None:
     """W5 (B5): W2 trước, trong, sau cơn bão đăng nhập; kết quả từng loại đăng nhập của cơn bão; phía server trong
     lúc bão (CPU app, số phép băm chạy cùng lúc, số lần bulkhead và giới hạn tần suất từ chối)."""
     cfg = run.config.get("storm")
     if not cfg:
         return None
-    st: dict = {"config": cfg, "windows": {}, "kinds": {}}
-    for w in ("before", "during", "after"):
-        d = f"http_req_duration{{phase:measure,window:{w}}}"
-        st["windows"][w] = {"p50": run.value(d, "med"), "p95": run.value(d, "p(95)"), "p99": run.value(d, "p(99)"),
-                            "count": run.value(f"http_reqs{{phase:measure,window:{w}}}", "count", 0) or 0,
-                            "err": run.value(f"http_req_failed{{phase:measure,window:{w}}}", "rate", 0.0) or 0.0}
-    before, during = st["windows"]["before"]["p95"], st["windows"]["during"]["p95"]
-    st["increase"] = during / before - 1 if before and during is not None else None
+    st = event_windows(run, cfg["at"], cfg["duration"], cfg.get("slot") or 10)
+    st.update(config=cfg, kinds={})
     for kind in STORM_KINDS:
         k = {o: run.value(f"storm_responses{{kind:{kind},outcome:{o}}}", "count", 0) or 0 for o in STORM_OUTCOMES}
         k["total"] = sum(k[o] for o in STORM_OUTCOMES)
@@ -341,30 +384,10 @@ def storm_metrics(run: Run) -> dict | None:
     # Số lần mật khẩu sai thật sự được kiểm tra (401) trên mỗi tài khoản bị dò: QA-R1 muốn chặn sau 5 lần
     st["checked_per_victim"] = st["kinds"]["spray"]["rejected"] / cfg["victims"] if cfg.get("victims") else None
     st["dropped"] = run.value("dropped_iterations{scenario:storm}", "count", 0) or 0
-    st["dropped_main"] = run.value("dropped_iterations{scenario:main}", "count", 0) or 0
-    slot = cfg.get("slot") or 10
-    n = -(-run.measure // slot) if run.measure else 0
-    st["slot_s"] = slot
-    st["slots"] = [run.value(f"http_req_duration{{phase:measure,slot:t{k:02d}}}", "p(95)") for k in range(n)]
-    # Trung vị p95 của các ô 10 giây trong mỗi cửa sổ: một đỉnh ngắn không liên quan tới bão (phiên b5: một ô 272 ms
-    # trước bão ở C5 r1, cùng lúc CPU app và PostgreSQL vọt lên khi chưa có lần đăng nhập nào) không đổi được kết luận
-    windows = {"before": (0, cfg["at"]), "during": (cfg["at"], cfg["at"] + cfg["duration"]),
-               "after": (cfg["at"] + cfg["duration"], run.measure)}
-    for name, (lo, hi) in windows.items():
-        inside = [v for k, v in enumerate(st["slots"]) if v is not None and lo <= k * slot < hi]
-        st[f"slot_median_{name}"] = statistics.median(inside) if inside else None
-    b, d = st["slot_median_before"], st["slot_median_during"]
-    st["slot_increase"] = d / b - 1 if b and d is not None else None
     window = run.window
     if window:
         at, end = window[0] + cfg["at"], window[0] + cfg["at"] + cfg["duration"]
-        storm_window, before_window = (at, end), (window[0], at)
-        st["cpu_app_before"] = run.proc_mean("cpu_cores", "app", before_window)
-        st["cpu_app_during"] = run.proc_mean("cpu_cores", "app", storm_window)
-        sut = [c for c in str(run.meta.get("sut_cpus", "")).split(",") if c != ""]
-        for name, span in (("before", before_window), ("during", storm_window)):
-            busy = [v for v in (run.proc_mean("cpu_busy_pct", f"cpu{c}", span) for c in sut) if v is not None]
-            st[f"sut_busy_{name}"] = statistics.fmean(busy) if busy else None
+        storm_window = (at, end)
         st["hash_active_mean"] = run.gauge_total("diagramio_password_hashing_active", storm_window)
         st["hash_active_max"] = run.gauge_total("diagramio_password_hashing_active", storm_window, max)
         # Lần đăng nhập cuối của cơn bão có thể kết thúc tới 30 giây sau (hết giờ của k6)
@@ -375,6 +398,71 @@ def storm_metrics(run: Run) -> dict | None:
                 "diagramio_rate_limit_total", tail,
                 lambda labels, limit=limit: f"limit={limit}" in labels and "result=rejected" in labels)
     return st
+
+
+def quantiles(values) -> dict:
+    """p50, p95 (hạng gần nhất) và lớn nhất của một danh sách nhỏ, như vài chục job của một đợt xuất."""
+    values = sorted(v for v in values if v is not None)
+    if not values:
+        return {"p50": None, "p95": None, "max": None}
+    return {"p50": statistics.median(values), "p95": values[max(0, -(-95 * len(values) // 100) - 1)],
+            "max": values[-1]}
+
+
+def export_metrics(run: Run) -> dict | None:
+    """W6 (B6): W2 trước, trong, sau đợt xuất; kết quả và thời gian của từng yêu cầu xuất phía k6; thời gian chờ trong
+    hàng đợi, thời gian vẽ và số lần thử của từng job theo đồng hồ của CSDL (export_jobs.csv, chỉ bản bất đồng bộ);
+    CPU của worker, luồng Tomcat bận và kết nối CSDL phải chờ trong đợt xuất."""
+    cfg = run.config.get("exports")
+    if not cfg:
+        return None
+    ex = event_windows(run, cfg["at"], cfg["duration"], cfg.get("slot") or 10)
+    ex["config"] = cfg
+    ex["outcomes"] = {o: run.value(f"export_jobs{{outcome:{o}}}", "count", 0) or 0 for o in EXPORT_OUTCOMES}
+    ex["duration"] = {"p50": run.value("export_duration", "med"), "p95": run.value("export_duration", "p(95)"),
+                      "max": run.value("export_duration", "max")}
+    ex["kinds"] = {kind: {"count": run.value(f"http_reqs{{phase:export,kind:{kind}}}", "count", 0) or 0,
+                          "p95": run.value(f"http_req_duration{{phase:export,kind:{kind}}}", "p(95)")}
+                   for kind in EXPORT_KINDS}
+    sent = ex["kinds"]["request"]["count"]
+    ex["polls_per_export"] = ex["kinds"]["poll"]["count"] / sent if sent and cfg["mode"] == "async" else None
+    ex["dropped"] = run.value("dropped_iterations{scenario:exports}", "count", 0) or 0
+    # QA-P4: so với số yêu cầu dự định, nên yêu cầu k6 không gửi được (thiếu VU) cũng tính là không xong
+    ex["qa_p4"] = None if ex["increase"] is None else (ex["increase"] <= QA_P4_LIMIT
+                                                       and ex["outcomes"]["done"] >= cfg["count"])
+    jobs = read_csv(run.dir / "export_jobs.csv")
+    done = [j for j in jobs if j["status"] == "done"]
+    ex["jobs"] = len(jobs)
+    ex["jobs_done"] = len(done)
+    ex["jobs_failed"] = sum(1 for j in jobs if j["status"] == "failed")
+    ex["jobs_pending"] = len(jobs) - len(done) - ex["jobs_failed"]
+    # Lần lấy việc cuối ghi đè started_at: job bị lấy lại sau khi worker chết có thời gian chờ gồm cả hạn giữ việc
+    ex["queued_s"] = quantiles([num(j["queued_s"], None) for j in jobs])
+    ex["render_s"] = quantiles([num(j["render_s"], None) for j in done])
+    ex["total_s"] = quantiles([num(j["total_s"], None) for j in done])
+    ex["retried_jobs"] = sum(1 for j in jobs if num(j["attempts"]) > 1) if jobs else None
+    ex["retried_done"] = sum(1 for j in done if num(j["attempts"]) > 1) if jobs else None
+    starts = [num(j["created_s"]) + num(j["queued_s"]) for j in done if j["queued_s"]]
+    ends = [num(j["created_s"]) + num(j["total_s"]) for j in done if j["total_s"]]
+    span = max(ends) - min(starts) if starts and ends else 0
+    # Số job xong mỗi phút từ lúc worker bắt đầu job đầu tới lúc xong job cuối. Không vượt được tốc độ đến của đợt xuất
+    # (count/spread): worker vẽ nhanh hơn tốc độ đến thì con số này chỉ là tốc độ đến
+    ex["jobs_per_min"] = 60.0 * len(done) / span if span > 0 else None
+    ex["arrival_per_min"] = 60.0 * cfg["count"] / cfg["spread"] if cfg.get("spread") else None
+    ex["source_mb"] = statistics.median(num(j["source_bytes"]) for j in jobs) / 2**20 if jobs else None
+    ex["result_kb"] = statistics.median(num(j["result_bytes"]) for j in done) / 1024 if done else None
+    window = run.window
+    if window:
+        before = (window[0], window[0] + cfg["at"])
+        during = (window[0] + cfg["at"], window[0] + cfg["at"] + cfg["duration"])
+        ex["cpu_worker_during"] = run.proc_mean("cpu_cores", "worker", during)
+        ex["cpu_worker_max"] = run.proc_max("cpu_cores", "worker", during)
+        for name, span_ in (("before", before), ("during", during)):
+            ex[f"tomcat_busy_max_{name}"] = run.gauge_total("tomcat_threads_busy_threads", span_, max)
+        ex["hikari_pending_max_during"] = run.gauge_total("hikaricp_connections_pending", during, max)
+        kills = [num(r["ts"]) - window[0] for r in read_csv(run.dir / "incidents.csv") if r["event"] == "kill-worker"]
+        ex["worker_killed_at"] = kills[0] if kills else None
+    return ex
 
 
 def capacity_steps(run: Run) -> list[dict]:
@@ -439,10 +527,10 @@ def validity(m: dict) -> list[str]:
         issues.append(f"k6 dùng tới {loadgen:.2f} CPU (> {LOADGEN_CPU_LIMIT}): máy tạo tải có thể là nút thắt")
     if m.get("steal") is not None and m["steal"] > STEAL_LIMIT_PCT:
         issues.append(f"steal {m['steal']:.1f}% (máy ảo bị chiếm CPU)")
-    # W7 (sự cố) và W5 (bão đăng nhập): quá tải, lỗi, iteration bị bỏ trong lúc có sự cố là kết quả của phép đo (mục
-    # riêng của báo cáo), không phải lỗi bộ đo
-    incident = bool(m.get("incident"))
-    disturbed = incident or bool(m.get("storm"))
+    # W7 (sự cố), W5 (bão đăng nhập) và W6 (đợt xuất): quá tải, lỗi, iteration bị bỏ trong lúc có sự cố là kết quả của
+    # phép đo (mục riêng của báo cáo), không phải lỗi bộ đo
+    restarted = m.get("incident") in RESTARTS
+    disturbed = bool(m.get("incident")) or bool(m.get("storm")) or bool(m.get("exports"))
     overloaded = (m["mode"] == "fixed" and not disturbed and m.get("rps") and m["target"]
                   and m["rps"] < SLO_ACHIEVED * m["target"])
     if overloaded:
@@ -452,16 +540,16 @@ def validity(m: dict) -> list[str]:
     elif (m["mode"] == "fixed" and not disturbed and m["target"]
           and m["dropped"] > DROPPED_LIMIT * m["target"] * (m["measure_s"] or 1)):
         issues.append(f"{m['dropped']:.0f} iteration bị bỏ (thiếu VU sẵn sàng)")
-    # W7: instance bật lại giữa pha đo ấm lại từ đầu, CPU đầu và cuối pha đo không so được. W5 thì so được: phần ba đầu
-    # là trước bão, phần ba cuối là sau bão
-    if (m["mode"] == "fixed" and not incident and m.get("cpu_app_drift") is not None
+    # W7: instance bật lại giữa pha đo ấm lại từ đầu, CPU đầu và cuối pha đo không so được. W5, W6 thì so được: phần ba
+    # đầu là trước sự kiện, phần ba cuối là sau sự kiện (W6k chỉ giết worker, app không khởi động lại)
+    if (m["mode"] == "fixed" and not restarted and m.get("cpu_app_drift") is not None
             and m["cpu_app_drift"] > WARM_DRIFT_LIMIT):
         issues.append(f"CPU app ở phần ba đầu pha đo cao hơn phần ba cuối {100 * m['cpu_app_drift']:.0f}%: "
                       "JVM chưa ấm hết sau warm-up (tăng WARMUP)")
     if m.get("l2_errors"):
         issues.append(f"{m['l2_errors']:.0f} lệnh Redis (L2) lỗi trong lần chạy, "
                       f"{m.get('l2_errors_measure') or 0:.0f} trong pha đo")
-    if m["workload"] in ("w2", "w3") and m["conflicts"]:
+    if m["workload"] in ("w2", "w3", "w6", "w6k") and m["conflicts"]:
         # Mỗi VU chỉ sửa sơ đồ của mình và tự đếm version, nên 409 nghĩa là server coi version đúng là cũ: VU nhớ
         # sai (lỗi bộ đo) hoặc server so với một bản cũ trong cache (lỗi của hệ thống, như phiên b12 ở C3)
         issues.append(f"{m['conflicts']:.0f} lần 409 ngoài dự kiến (VU nhớ sai version, hoặc server so với bản cũ "
@@ -475,6 +563,12 @@ def validity(m: dict) -> list[str]:
     storm = m.get("storm")
     if storm and storm["windows"]["before"]["err"] >= SLO_ERROR_RATE:
         issues.append(f"lỗi {100 * storm['windows']['before']['err']:.2f}% ngay trước bão (hệ thống chưa ổn định)")
+    exports = m.get("exports")
+    if exports and exports["windows"]["before"]["err"] >= SLO_ERROR_RATE:
+        issues.append(f"lỗi {100 * exports['windows']['before']['err']:.2f}% ngay trước đợt xuất "
+                      "(hệ thống chưa ổn định)")
+    if exports and exports["dropped"]:
+        issues.append(f"{exports['dropped']:.0f} yêu cầu xuất không gửi được (thiếu VU)")
     return issues
 
 
@@ -855,29 +949,31 @@ def incident_section(session: Path, runs: list[dict], plt, charts_dir: Path) -> 
 KIND_NAMES = {"stuffing": "dò từ ít địa chỉ", "spray": "dò ít tài khoản", "rush": "đăng nhập thật"}
 
 
-def chart_storm(plt, out: Path, runs: list[dict], configs: list[str]) -> str:
-    """p95 của W2 theo từng ô thời gian của pha đo (trung vị qua các lần lặp), vùng cơn bão tô nền."""
+def chart_slots(plt, out: Path, runs: list[dict], configs: list[str], key: str, spans: list[tuple],
+                title: str, name: str) -> str:
+    """p95 của W2 theo từng ô thời gian của pha đo (trung vị qua các lần lặp của mỗi cấu hình), các vùng của sự kiện
+    (W5: cơn bão; W6: lúc gửi yêu cầu xuất và cửa sổ đợt xuất) tô nền."""
     fig, ax = plt.subplots(figsize=(7.5, 4.2))
-    first = runs[0]["storm"]
-    slot = first["slot_s"]
-    at, duration = first["config"]["at"], first["config"]["duration"]
-    ax.axvspan(at, at + duration, color=GRID, alpha=0.6, linewidth=0, label="bão đăng nhập")
+    slot = runs[0][key]["slot_s"]
+    for lo, hi, alpha, label in spans:
+        ax.axvspan(lo, hi, color=GRID, alpha=alpha, linewidth=0, label=label)
     top, low = 0.0, float("inf")
     for cfg in configs:
         ms = [m for m in runs if m["config"] == cfg]
         if not ms:
             continue
-        n = max(len(m["storm"]["slots"]) for m in ms)
+        n = max(len(m[key]["slots"]) for m in ms)
         xs, ys = [], []
         for k in range(n):
-            s = spread([m["storm"]["slots"][k] for m in ms if k < len(m["storm"]["slots"])])
+            s = spread([m[key]["slots"][k] for m in ms if k < len(m[key]["slots"])])
             if s:
                 xs.append(k * slot + slot / 2)
                 ys.append(s[0])
         if ys:
             top, low = max(top, max(ys)), min(low, min(ys))
             ax.plot(xs, ys, color=color_of(configs, cfg), marker="o", markersize=4, label=cfg)
-    # Thang log khi các cấu hình chênh nhau hơn 10 lần (bão làm hệ thống không có B5 chậm hàng giây), nhãn số thường
+    # Thang log khi các cấu hình chênh nhau hơn 10 lần (bão làm hệ thống không có B5 chậm hàng giây; vẽ ngay trong
+    # request có thể làm W2 chậm hàng giây), nhãn số thường
     log_scale = low > 0 and top / low > 10
     if log_scale:
         from matplotlib.ticker import FuncFormatter, NullFormatter
@@ -888,13 +984,18 @@ def chart_storm(plt, out: Path, runs: list[dict], configs: list[str]) -> str:
         ax.set_ylim(bottom=0)
     ax.set_xlabel("Giây kể từ đầu pha đo")
     ax.set_ylabel(f"p95 của W2 mỗi {slot} giây (ms{', thang log' if log_scale else ''})")
-    ax.set_title("W5: p95 của các endpoint khác quanh cơn bão đăng nhập", loc="left")
+    ax.set_title(title, loc="left")
     ax.legend(loc="best")
-    name = "storm_w5.png"
     fig.tight_layout()
     fig.savefig(out / name, dpi=130)
     plt.close(fig)
     return name
+
+
+def chart_storm(plt, out: Path, runs: list[dict], configs: list[str]) -> str:
+    cfg = runs[0]["storm"]["config"]
+    return chart_slots(plt, out, runs, configs, "storm", [(cfg["at"], cfg["at"] + cfg["duration"], 0.6, "bão đăng nhập")],
+                       "W5: p95 của các endpoint khác quanh cơn bão đăng nhập", "storm_w5.png")
 
 
 def storm_section(runs: list[dict], configs: list[str], plt, charts_dir: Path) -> list[str]:
@@ -963,6 +1064,111 @@ def storm_section(runs: list[dict], configs: list[str], plt, charts_dir: Path) -
     lines.append("")
     if plt:
         lines += [f"![W5](charts/{chart_storm(plt, charts_dir, runs, configs)})", ""]
+    return lines
+
+
+# ----------------------------------------------------------------------------- đợt xuất sơ đồ (W6, B6)
+
+def chart_exports(plt, out: Path, runs: list[dict], configs: list[str]) -> str:
+    cfg = runs[0]["exports"]["config"]
+    spans = [(cfg["at"], cfg["at"] + cfg["duration"], 0.35, "cửa sổ đợt xuất"),
+             (cfg["at"], cfg["at"] + cfg["spread"], 0.6, "lúc gửi yêu cầu xuất")]
+    return chart_slots(plt, out, runs, configs, "exports", spans,
+                       "W6: p95 của các endpoint khác quanh đợt xuất sơ đồ", "exports_w6.png")
+
+
+def export_section(runs: list[dict], configs: list[str], plt, charts_dir: Path) -> list[str]:
+    cfg0 = runs[0]["exports"]["config"]
+    groups = []
+    for cfg in configs:
+        for workload in sorted({m["workload"] for m in runs if m["config"] == cfg}):
+            ms = [m for m in runs if m["config"] == cfg and m["workload"] == workload]
+            groups.append((cfg, workload_name(workload), ms))
+    lines = ["## Xuất sơ đồ (W6, B6)", "",
+             f"W2 ở tốc độ cố định, cộng {cfg0['count']} yêu cầu xuất {cfg0['format'].upper()} các sơ đồ cỡ "
+             f"{cfg0['size']} (mỗi yêu cầu một sơ đồ, do chủ sơ đồ xuất) rải đều trong {cfg0['spread']} giây từ giây "
+             f"{cfg0['at']} của pha đo. Cửa sổ \"trong\" kéo {cfg0['duration']} giây để gồm cả lúc worker còn vẽ. Bản "
+             "đồng bộ vẽ ngay trong request (`GET /diagrams/{id}/export`, cách làm trước B6); bản bất đồng bộ tạo job "
+             "(202), hỏi trạng thái theo `Retry-After` rồi tải file, worker là tiến trình riêng chạy với độ ưu tiên "
+             "thấp trên cùng CPU. W6k: worker 1 bị `kill -9` giữa đợt xuất; job nó đang vẽ phải được worker còn lại "
+             "lấy lại khi hết hạn giữ việc. Trung vị (min–max) qua các lần lặp.", "",
+             f"QA-P4: p95 của các endpoint khác trong đợt xuất tăng không quá {100 * QA_P4_LIMIT:.0f}% so với trước "
+             "đợt xuất, và mọi yêu cầu xuất đều có file.", "",
+             "| Cấu hình | Kịch bản | p95 trước (ms) | p95 trong (ms) | p95 sau (ms) | Tăng | Theo ô 10 giây: trước / "
+             "trong (ms) | Tăng (theo ô) | Lỗi W2 trong đợt | Iteration W2 bị bỏ | Có file | QA-P4 |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for cfg, workload, ms in groups:
+        w = lambda name, key: spread([m["exports"]["windows"][name][key] for m in ms])   # noqa: E731
+        s = lambda key: spread([m["exports"].get(key) for m in ms])   # noqa: E731
+        inc, slot_inc = s("increase"), s("slot_increase")
+        pct = lambda v: "–" if v is None else fmt(tuple(100 * x for x in v), 0, "%")   # noqa: E731
+        verdicts = [m["exports"]["qa_p4"] for m in ms]
+        verdict = ("–" if None in verdicts else "đạt" if all(verdicts)
+                   else "không đạt" if not any(verdicts) else f"đạt {sum(verdicts)}/{len(verdicts)} lần")
+        done = spread([m["exports"]["outcomes"]["done"] for m in ms])
+        lines.append(f"| {cfg} | {workload} | {fmt(w('before', 'p95'))} | {fmt(w('during', 'p95'))} | "
+                     f"{fmt(w('after', 'p95'))} | {pct(inc)} | {fmt(s('slot_median_before'))} / "
+                     f"{fmt(s('slot_median_during'))} | {pct(slot_inc)} | "
+                     f"{fmt(spread([100 * m['exports']['windows']['during']['err'] for m in ms]), 2, '%')} | "
+                     f"{fmt(s('dropped_main'), 0)} | {fmt(done, 0)}/{ms[0]['exports']['config']['count']} | {verdict} |")
+    seconds = lambda stat: None if stat is None else tuple(v / 1000 for v in stat)   # noqa: E731
+    lines += ["", "Phía client (k6): thời gian từ lúc gửi yêu cầu tới lúc tải xong file, kết quả mỗi yêu cầu (có file, "
+              "job lỗi hay 4xx/5xx, 429 do giới hạn số job đang chờ, quá "
+              f"{cfg0['timeout']} giây), p95 của request gửi yêu cầu (POST, hay GET của bản đồng bộ, gồm cả lúc vẽ), "
+              "số lần hỏi trạng thái mỗi yêu cầu và p95 của request tải file.", "",
+              "| Cấu hình | Kịch bản | Cách xuất | Có file / lỗi / 429 / quá giờ | Tới khi có file p50 / p95 / max (s) | "
+              "p95 gửi yêu cầu (ms) | Lần hỏi mỗi yêu cầu | p95 tải file (ms) |",
+              "|---|---|---|---|---|---|---|---|"]
+    for cfg, workload, ms in groups:
+        o = lambda key: fmt(spread([m["exports"]["outcomes"][key] for m in ms]), 0)   # noqa: E731
+        d = lambda key: fmt(seconds(spread([m["exports"]["duration"][key] for m in ms])), 1)   # noqa: E731
+        k = lambda kind: fmt(spread([m["exports"]["kinds"][kind]["p95"] for m in ms]), 0)   # noqa: E731
+        mode = ms[0]["exports"]["config"]["mode"]
+        lines.append(f"| {cfg} | {workload} | {'bất đồng bộ' if mode == 'async' else 'đồng bộ'} | "
+                     f"{o('done')} / {o('failed')} / {o('rejected')} / {o('timeout')} | "
+                     f"{d('p50')} / {d('p95')} / {d('max')} | {k('request')} | "
+                     f"{fmt(spread([m['exports']['polls_per_export'] for m in ms]), 1)} | "
+                     f"{k('download') if mode == 'async' else '–'} |")
+    lines += ["", "Phía server: job theo đồng hồ của CSDL (`export_jobs.csv`, chỉ bản bất đồng bộ): chờ trong hàng đợi "
+              "(tạo job tới lần lấy việc cuối), vẽ (lần lấy việc cuối tới lúc xong), job phải thử lại (worker chết "
+              "giữa chừng hay lỗi), số job xong mỗi phút (từ lúc bắt đầu job đầu tới lúc xong job cuối; không vượt "
+              "được tốc độ đến "
+              f"{60 * cfg0['count'] / cfg0['spread']:.0f} job/phút của đợt xuất). CPU và luồng Tomcat trong cửa sổ "
+              "đợt xuất.", "",
+              "| Cấu hình | Kịch bản | Job xong / lỗi / còn dở | Chờ hàng đợi p50 / max (s) | Vẽ p50 / max (s) | "
+              "Job thử lại | Job/phút | CPU worker tb / max (nhân) | CPU app trước / trong (nhân) | "
+              "CPU bận trước / trong | Luồng Tomcat bận max trước / trong | Kết nối chờ max trong |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for cfg, workload, ms in groups:
+        g = lambda key: spread([m["exports"].get(key) for m in ms])   # noqa: E731
+        q = lambda key, part: spread([m["exports"][key][part] for m in ms])   # noqa: E731
+        has_jobs = any(m["exports"]["jobs"] for m in ms)
+        jobs = (f"{fmt(g('jobs_done'), 0)} / {fmt(g('jobs_failed'), 0)} / {fmt(g('jobs_pending'), 0)}"
+                if has_jobs else "–")
+        lines.append(f"| {cfg} | {workload} | {jobs} | {fmt(q('queued_s', 'p50'), 1)} / {fmt(q('queued_s', 'max'), 1)} | "
+                     f"{fmt(q('render_s', 'p50'), 2)} / {fmt(q('render_s', 'max'), 2)} | "
+                     f"{fmt(g('retried_jobs'), 0) if has_jobs else '–'} | {fmt(g('jobs_per_min'), 0)} | "
+                     f"{fmt(g('cpu_worker_during'), 2)} / {fmt(g('cpu_worker_max'), 2)} | "
+                     f"{fmt(g('cpu_app_before'), 2)} / {fmt(g('cpu_app_during'), 2)} | "
+                     f"{fmt(g('sut_busy_before'), 0, '%')} / {fmt(g('sut_busy_during'), 0, '%')} | "
+                     f"{fmt(g('tomcat_busy_max_before'), 0)} / {fmt(g('tomcat_busy_max_during'), 0)} | "
+                     f"{fmt(g('hikari_pending_max_during'), 0)} |")
+    killed = [m for m in runs if m["exports"].get("worker_killed_at") is not None]
+    if killed:
+        lines += ["", "Worker bị giết (W6k):", ""]
+        for m in sorted(killed, key=lambda m: (m["config"], m["rep"])):
+            ex = m["exports"]
+            lines.append(f"- `{m['run']}`: worker 1 bị `kill -9` ở giây {ex['worker_killed_at']:.1f} của pha đo; "
+                         f"{ex['retried_jobs'] or 0} job được lấy lại ({ex['retried_done'] or 0} xong), "
+                         f"{ex['jobs_done']}/{ex['jobs']} job xong, {ex['jobs_pending']} còn dở khi lần chạy kết thúc.")
+    sizes = [m["exports"] for m in runs if m["exports"].get("source_mb") is not None]
+    if sizes:
+        src = spread([ex["source_mb"] for ex in sizes])
+        res = spread([ex["result_kb"] for ex in sizes])
+        lines += ["", f"Sơ đồ được xuất: trung vị {fmt(src, 2, ' MB')} JSON; file kết quả trung vị {fmt(res, 0, ' KB')}."]
+    lines.append("")
+    if plt:
+        lines += [f"![W6](charts/{chart_exports(plt, charts_dir, runs, configs)})", ""]
     return lines
 
 
@@ -1166,13 +1372,17 @@ def write_report(session: Path, metrics: list[dict]) -> Path:
                                  f"{100 * num(s['total_exec_ms']) / total_ms:.0f}% | `{query}` |")
                 lines.append("")
 
-    incident_runs = [m for m in usable if m.get("incident")]
+    incident_runs = [m for m in usable if m.get("incident") in RESTARTS]
     if incident_runs:
         lines += incident_section(session, incident_runs, plt, charts_dir)
 
     storm_runs = [m for m in usable if m.get("storm")]
     if storm_runs:
         lines += storm_section(storm_runs, configs, plt, charts_dir)
+
+    export_runs = [m for m in usable if m.get("exports")]
+    if export_runs:
+        lines += export_section(export_runs, configs, plt, charts_dir)
 
     profiled = [m for m in metrics if m["profiled"]]
     if profiled:
@@ -1217,7 +1427,10 @@ def write_summary_csv(session: Path, metrics: list[dict]) -> Path:
               "db_ms_per_req", "checkpoints", "cpu_app_drift", "l2_errors",
               "w5_p95_before", "w5_p95_during", "w5_p95_after", "w5_increase", "w5_rush_ok", "w5_checked_per_victim",
               "w5_hash_rejected", "w5_hash_active_max", "w5_slot_before", "w5_slot_during", "w5_slot_increase",
-              "w5_sut_busy_during"]
+              "w5_sut_busy_during",
+              "w6_p95_before", "w6_p95_during", "w6_p95_after", "w6_increase", "w6_slot_increase", "w6_done",
+              "w6_requested", "w6_duration_p50", "w6_duration_p95", "w6_duration_max", "w6_queued_max", "w6_render_p50",
+              "w6_retried_jobs", "w6_jobs_per_min", "w6_cpu_worker", "w6_tomcat_busy_max"]
     path = session / "summary.csv"
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")

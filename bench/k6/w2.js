@@ -1,6 +1,7 @@
 // W2: hỗn hợp thực tế ~85% đọc / 15% ghi trên dữ liệu bench (docs/ke-hoach-pha-2.md mục 3.3).
 // W3: cùng kịch bản nhưng chỉ thao tác trên sơ đồ 500 KB - 1,5 MB: chạy với -e SIZE_CLASS=L -e WORKLOAD=w3.
 // W5 (B5): W2 cộng một cơn bão đăng nhập giữa pha đo (lib/storm.js): chạy với -e STORM_RATE=100 -e WORKLOAD=w5.
+// W6 (B6): W2 cộng một đợt xuất sơ đồ lớn giữa pha đo (lib/exports.js): -e EXPORT_COUNT=30 -e WORKLOAD=w6.
 //
 // Mỗi iteration là đúng một request, nên tốc độ đến (iteration/giây) của mô hình tải mở chính là request/giây.
 // Thao tác ghi của mỗi VU chỉ chạm các sơ đồ trong phân vùng riêng của VU đó, nên không có hai VU sửa cùng
@@ -14,6 +15,7 @@ import { fixture, payloads, pick, uniform, weighted, zipfIndex } from './lib/dat
 import { call, loginAll } from './lib/api.js';
 import { buildOptions, summary } from './lib/run.js';
 import { stormLogin } from './lib/storm.js';
+import { exportOne } from './lib/exports.js';
 
 const WORKLOAD = __ENV.WORKLOAD || (SIZE_CLASS === 'L' ? 'w3' : 'w2');
 
@@ -306,6 +308,11 @@ export default function (data) {
 // Kịch bản "storm" của W5 (chỉ có khi STORM_RATE > 0)
 export function storm() {
   stormLogin();
+}
+
+// Kịch bản "exports" của W6 (chỉ có khi EXPORT_COUNT > 0)
+export function exportBurst(data) {
+  exportOne(data);
 }
 
 export function handleSummary(data) {

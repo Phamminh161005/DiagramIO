@@ -2,7 +2,7 @@
 """Lấy mẫu CPU và bộ nhớ theo nhóm tiến trình, mỗi --interval giây, đọc thẳng /proc (Linux).
 
 Nhóm: app (java chạy app.jar, mọi instance), db (postgres, gồm mọi backend), cache (redis-server), lb (nginx, B4),
-loadgen (k6), collector (script đo này), other. Chạy nhiều instance (B4) thì mỗi instance còn có nhóm riêng
+loadgen (k6), collector (script đo này), worker (worker xuất sơ đồ của B6, mọi tiến trình), other. Chạy nhiều instance (B4) thì mỗi instance còn có nhóm riêng
 app_<cổng>, cộng lại bằng app. Ghi thêm CPU toàn máy (user, system, iowait, steal...) và độ bận từng CPU, để kiểm tra
 bố trí CPU và phát hiện máy ảo bị chiếm CPU (steal). Chạy tới khi nhận SIGTERM/SIGINT.
 
@@ -53,6 +53,8 @@ def classify(pid: str, comm: str) -> str:
             return "other"
         if b"app.jar" not in cmdline:
             return "java_other"
+        if b"spring.profiles.active=worker" in cmdline:
+            return "worker"   # worker xuất sơ đồ (B6): không cộng vào app
         port = SERVER_PORT.search(cmdline)
         return f"app_{port.group(1).decode()}" if port else "app"
     if comm.startswith("python"):

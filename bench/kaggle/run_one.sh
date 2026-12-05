@@ -5,24 +5,29 @@
 #        --rep 1 --session <thư mục phiên> [--profile]
 #
 #   --workload  w1 | w2 | w3 (W3 = kịch bản W2 chỉ trên sơ đồ lớn) | w5 (B5: W2 cộng bão đăng nhập STORM_RATE lần/giây,
-#               mặc định 100, trong STORM_DURATION giây từ giây STORM_AT của pha đo; bench/k6/lib/storm.js) | w7 | w7r
+#               mặc định 100, trong STORM_DURATION giây từ giây STORM_AT của pha đo; bench/k6/lib/storm.js) | w6 (B6: W2
+#               cộng EXPORT_COUNT yêu cầu xuất, mặc định 30, rải trong EXPORT_SPREAD giây từ giây EXPORT_AT; bench/k6/lib/
+#               exports.js; app chạy diagramio.export.mode=sync thì k6 gọi bản đồng bộ) | w6k (như w6, giết worker 1
+#               bằng kill -9 5 giây sau khi đợt xuất bắt đầu; cần ít nhất 2 worker) | w7 | w7r
 #               (B4: W2 qua nhiều instance; w7 giết instance 1 bằng kill -9 ở 1/3 pha đo và bật lại ở 2/3; w7r khởi
 #               động lại cuốn chiếu từng instance, Nginx thôi gửi tới instance trước khi nó tắt êm)
 #   --mode      closed (level = số VU) | fixed (level = request/giây) | capacity (level bỏ qua; bậc tải lấy từ
 #               RATE_START, RATE_STEP, RATE_MAX, STEP)
 #   --instances số instance sau Nginx (B4); 0 (mặc định) là một app nghe thẳng APP_PORT như trước
+#   --workers   số tiến trình worker xuất sơ đồ (B6), chạy với độ ưu tiên thấp (WORKER_NICE); 0 (mặc định) là không có
 #   --profile   lấy flame graph CPU (async-profiler) PROFILE_SECONDS giây ở giữa pha đo; lần chạy này
 #               bị nhiễu bởi profiler nên báo cáo không gộp nó vào số liệu độ trễ
 #
-# APP_ARGS (biến môi trường): tham số thêm cho app của cấu hình này, ví dụ --diagramio.cache.mode=two-level
+# APP_ARGS (biến môi trường): tham số thêm cho app của cấu hình này, ví dụ --diagramio.cache.mode=two-level; worker
+#   chỉ nhận các tham số --diagramio.export.* trong đó
 #
 # Kết quả ở <phiên>/<config>_<workload>_<mode><level>_r<rep>/: meta.json, k6-summary.json, procstat.csv,
-# prom.csv, pg_*.csv; có Nginx thì thêm timeline.csv (từng giây) và incidents.csv (w7, w7r); log thô (app*.log,
-# gc*.log, k6.log, nginx_*.log) không commit.
+# prom.csv, pg_*.csv; có Nginx thì thêm timeline.csv (từng giây) và incidents.csv (w7, w7r, w6k); có bảng job xuất
+# thì thêm export_jobs.csv (w6); log thô (app*.log, worker-*.log, gc*.log, k6.log, nginx_*.log) không commit.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
-config='' jar='' workload='' mode='' level='' rep=1 session='' profile=0 instances=0
+config='' jar='' workload='' mode='' level='' rep=1 session='' profile=0 instances=0 workers=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --config) config=$2; shift 2 ;;
@@ -33,6 +38,7 @@ while [ $# -gt 0 ]; do
     --rep) rep=$2; shift 2 ;;
     --session) session=$2; shift 2 ;;
     --instances) instances=$2; shift 2 ;;
+    --workers) workers=$2; shift 2 ;;
     --profile) profile=1; shift ;;
     *) die "tham số lạ: $1" ;;
   esac
@@ -52,16 +58,28 @@ case "$workload" in
   w2) script=w2.js ;;
   w3) script=w2.js; k6_env+=(-e SIZE_CLASS=L) ;;
   w5) script=w2.js; k6_env+=(-e "STORM_RATE=${STORM_RATE:-100}") ;;
+  w6|w6k) script=w2.js; k6_env+=(-e "EXPORT_COUNT=${EXPORT_COUNT:-30}")
+     # Bản đồng bộ hay bất đồng bộ là cấu hình của app; k6 gọi đúng API theo đó
+     case " ${APP_ARGS:-} " in
+       *" --diagramio.export.mode=sync "*) k6_env+=(-e EXPORT_MODE=sync) ;;
+       *) k6_env+=(-e EXPORT_MODE=async) ;;
+     esac
+     [ "$workload" = w6k ] && incident='worker-kill' ;;
   w7) script=w2.js; incident='kill' ;;
   w7r) script=w2.js; incident='rolling' ;;
   *) die "workload chưa hỗ trợ: $workload" ;;
 esac
-if [ -n "$incident" ] && [ "$instances" -lt 2 ]; then
+if [ "$incident" = worker-kill ]; then
+  [ "$workers" -ge 2 ] || die "$workload cần ít nhất 2 worker (--workers)"
+elif [ -n "$incident" ] && [ "$instances" -lt 2 ]; then
   die "$workload cần ít nhất 2 instance (--instances)"
 fi
 if [ "$workload" = w5 ] && [ "$mode" != fixed ]; then
   die "w5 chỉ chạy với --mode fixed (W2 ở tốc độ cố định cộng cơn bão)"
 fi
+case "$workload" in
+  w6|w6k) [ "$mode" = fixed ] || die "$workload chỉ chạy với --mode fixed (W2 ở tốc độ cố định cộng đợt xuất)" ;;
+esac
 case "$mode" in
   closed) [ -n "$level" ] || die "closed cần --level (số VU)"; k6_env+=(-e "VUS=$level") ;;
   fixed) [ -n "$level" ] || die "fixed cần --level (request/giây)"; k6_env+=(-e "RATE=$level") ;;
@@ -70,7 +88,8 @@ case "$mode" in
 esac
 for name in WARMUP_RAMP RAMP_FROM RATE_START RATE_STEP RATE_MAX STEP SETTLE MAX_VUS PRE_VUS ABORT_P95_MS \
             ABORT_ERROR_RATE ZIPF_S MIX PAGE_SIZE W1_PAYLOAD PASSWORD CLIENT_IP_HEADER STORM_AT STORM_DURATION \
-            STORM_STUFFING STORM_SPRAY STORM_VICTIMS STORM_BOTS STORM_ADDRESSES STORM_MAX_VUS; do
+            STORM_STUFFING STORM_SPRAY STORM_VICTIMS STORM_BOTS STORM_ADDRESSES STORM_MAX_VUS EXPORT_AT \
+            EXPORT_SPREAD EXPORT_WINDOW EXPORT_FORMAT EXPORT_SIZE EXPORT_TIMEOUT; do
   if [ -n "${!name:-}" ]; then
     k6_env+=(-e "$name=${!name}")
   fi
@@ -88,6 +107,7 @@ cleanup() {
   stop_lb
   stop_instances
   stop_app
+  stop_workers
   # Lần chạy hỏng giữa chừng vẫn phải hiện trong báo cáo (report.py chỉ đọc thư mục có meta.json)
   if [ ! -f "$run_dir/meta.json" ]; then
     printf '{"run": "%s", "config": "%s", "workload": "%s", "mode": "%s", "level": "%s", "rep": "%s", "profiled": %s, "status": "failed", "k6_exit": -1, "warmup_s": %s, "measure_s": %s, "sut_cpus": "%s"}\n' \
@@ -114,6 +134,17 @@ else
   # shellcheck disable=SC2086 # APP_ARGS cố ý được tách thành nhiều tham số
   start_app "$jar" "$DB_RUN" "$run_dir" ${APP_ARGS:-}
   prom_urls+=(--url "http://127.0.0.1:$MGMT_PORT/actuator/prometheus")
+fi
+# Worker khởi động sau app: app đã chạy xong migration của CSDL. Worker nhận các tham số --diagramio.export.* của
+# APP_ARGS (lease, giới hạn ảnh: lease do chính worker lấy job đặt), không nhận phần còn lại (cache, pool là của app;
+# profile worker chạy không cache)
+if [ "$workers" -gt 0 ]; then
+  read -ra app_args <<< "${APP_ARGS:-}"
+  worker_args=()
+  for arg in "${app_args[@]}"; do
+    case "$arg" in --diagramio.export.*) worker_args+=("$arg") ;; esac
+  done
+  start_workers "$workers" "$jar" "$DB_RUN" "$run_dir" "${worker_args[@]}"
 fi
 
 taskset -c "$LOADGEN_CPUS" "$PYTHON" "$BENCH_DIR/collect/procstat.py" --out "$run_dir/procstat.csv" &
@@ -165,7 +196,13 @@ run_incident() {
   [ -n "$start_ms" ] || { echo "không thấy SCENARIO_START trong k6.log" >> "$run_dir/incidents.log"; return; }
   t0=$(( start_ms / 1000 + WARMUP ))
   echo "ts,event,instance" > "$run_dir/incidents.csv"
-  if [ "$incident" = kill ]; then
+  if [ "$incident" = worker-kill ]; then
+    # Worker chết giữa lúc đang vẽ: job nó giữ ở lại trạng thái đang vẽ tới hết hạn giữ việc, rồi worker còn lại lấy
+    # lại; không bật lại worker đã chết
+    sleep_until $(( t0 + ${EXPORT_AT:-60} + 5 ))
+    incident_event kill-worker 1
+    kill_worker 1
+  elif [ "$incident" = kill ]; then
     # Máy chết đột ngột: không tắt êm, không báo Nginx; bật lại sau 1/3 pha đo
     sleep_until $(( t0 + MEASURE / 3 ))
     incident_event kill 1
@@ -225,6 +262,7 @@ PROC_PID='' PROM_PID=''
 stop_lb
 stop_instances
 stop_app
+stop_workers
 sleep 1
 bash "$BENCH_DIR/collect/pg_stats.sh" dump "$run_dir"
 if [ -f "$run_dir/nginx_access.log" ]; then
@@ -242,7 +280,7 @@ META_REP="$rep" META_PROFILE="$profile" META_STARTED="$started_at" META_ENDED="$
 META_STATUS="$status" META_SHA="$(cat "$(dirname "$jar")/git-sha" 2>/dev/null || echo unknown)" \
 META_JVM="$JVM_OPTS" META_SUT="$SUT_CPUS" META_LOADGEN="$LOADGEN_CPUS" META_WARMUP="$WARMUP" META_MEASURE="$MEASURE" \
 META_K6_ENV="${k6_env[*]}" META_APP_ARGS="${APP_ARGS:-}" META_MANIFEST="$DATASET_DIR/manifest.json" \
-META_INSTANCES="$instances" META_INCIDENT="$incident" META_HEAP_MB="${INSTANCE_HEAP_MB:-}" \
+META_INSTANCES="$instances" META_WORKERS="$workers" META_INCIDENT="$incident" META_HEAP_MB="${INSTANCE_HEAP_MB:-}" \
 META_POOL="${INSTANCE_POOL:-}" META_ROLL_SETTLE="$([ "$incident" = rolling ] && echo "${ROLL_SETTLE:-60}")" \
 "$PYTHON" - "$run_dir/meta.json" << 'EOF'
 import hashlib, json, os, sys
@@ -255,7 +293,7 @@ meta = {
     "ended_at": e["META_ENDED"], "warmup_s": int(e["META_WARMUP"]), "measure_s": int(e["META_MEASURE"]),
     "jvm_opts": e["META_JVM"], "sut_cpus": e["META_SUT"], "loadgen_cpus": e["META_LOADGEN"],
     "k6_args": e["META_K6_ENV"], "app_args": e["META_APP_ARGS"],
-    "instances": int(e["META_INSTANCES"]), "incident": e["META_INCIDENT"] or None,
+    "instances": int(e["META_INSTANCES"]), "workers": int(e["META_WORKERS"]), "incident": e["META_INCIDENT"] or None,
     "heap_mb_per_instance": int(e["META_HEAP_MB"]) if e["META_HEAP_MB"] else None,
     "pool_per_instance": int(e["META_POOL"]) if e["META_POOL"] else None,
     "roll_settle_s": int(e["META_ROLL_SETTLE"]) if e["META_ROLL_SETTLE"] else None,

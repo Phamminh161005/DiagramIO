@@ -47,14 +47,6 @@ export function stormScenario() {
   };
 }
 
-/** Cửa sổ của một thời điểm trong pha đo (giây kể từ đầu pha đo): trước, trong, sau cơn bão. */
-export function stormWindow(secondsIntoMeasure) {
-  if (secondsIntoMeasure < STORM_AT) {
-    return 'before';
-  }
-  return secondsIntoMeasure < STORM_AT + STORM_DURATION ? 'during' : 'after';
-}
-
 function outcomeOf(status) {
   switch (status) {
     case 200: return 'ok';

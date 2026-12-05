@@ -22,8 +22,10 @@ RUN java -Djarmode=tools -jar app.jar extract --layers --launcher --destination 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 
-# Không chạy app bằng root
-RUN addgroup -S app && adduser -S app -G app
+# Font cho việc vẽ PNG, PDF khi xuất sơ đồ (B6, ADR-0008): Java2D cần fontconfig và ít nhất một font; DejaVu có đủ chữ
+# tiếng Việt. Không chạy app bằng root
+RUN apk add --no-cache fontconfig ttf-dejavu \
+    && addgroup -S app && adduser -S app -G app
 USER app
 
 COPY --from=layers /app/extracted/dependencies/ ./
@@ -36,5 +38,6 @@ COPY --from=layers /app/extracted/application/ ./
 # Ghi đè bằng biến môi trường JAVA_TOOL_OPTIONS khi chạy.
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
 
+# Cùng image chạy được worker xuất sơ đồ: đặt SPRING_PROFILES_ACTIVE=worker (docker-compose.yml, service worker)
 EXPOSE 8080
 ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]

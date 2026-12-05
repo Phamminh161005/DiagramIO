@@ -13,3 +13,7 @@ diagramio:
       capacity: 1000000
     refresh-per-ip:
       capacity: 1000000
+  export:
+    # B6: giới hạn số job đang chờ của một người là chốt chặn chống làm đầy hàng đợi, không phải thứ W6 đo; đợt xuất
+    # của W6 có thể gồm nhiều sơ đồ của cùng một người (chủ sở hữu phân bố lệch)
+    max-pending-per-requester: 1000

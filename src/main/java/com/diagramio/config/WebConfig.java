@@ -6,6 +6,7 @@ import com.diagramio.api.TrustedProxyHeaderFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -19,6 +20,8 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
  * tiếp của proxy tin cậy và giới hạn kích thước body request.
  */
 @Configuration
+// Tiến trình worker xuất sơ đồ (profile worker, B6) không có web server
+@ConditionalOnWebApplication
 public class WebConfig implements WebMvcConfigurer {
 
     /**

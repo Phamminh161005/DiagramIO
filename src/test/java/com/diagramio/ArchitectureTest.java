@@ -24,7 +24,12 @@ class ArchitectureTest {
                         "org.hibernate..",
                         "com.github.benmanes.caffeine..",
                         "io.lettuce..",
-                        "io.micrometer..")
+                        "io.micrometer..",
+                        // B6: vẽ ảnh, PDF và LISTEN/NOTIFY là việc của tầng infrastructure
+                        "java.awt..",
+                        "javax.imageio..",
+                        "org.apache.pdfbox..",
+                        "org.postgresql..")
                 .because("tầng nghiệp vụ chỉ được dùng Java thuần")
                 .check(classes);
     }

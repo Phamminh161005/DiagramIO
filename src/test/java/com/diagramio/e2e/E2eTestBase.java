@@ -150,6 +150,16 @@ public abstract class E2eTestBase {
         }
 
         public Res send() {
+            HttpResponse<String> r = exchange(HttpResponse.BodyHandlers.ofString());
+            return new Res(r.statusCode(), r);
+        }
+
+        /** Như {@link #send()} nhưng giữ nguyên body dạng byte (file PNG, PDF tải về). */
+        public HttpResponse<byte[]> sendBytes() {
+            return exchange(HttpResponse.BodyHandlers.ofByteArray());
+        }
+
+        private <T> HttpResponse<T> exchange(HttpResponse.BodyHandler<T> handler) {
             String url = path.startsWith("http") ? path : "http://localhost:" + port + path;
             HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(60));
@@ -157,8 +167,7 @@ public abstract class E2eTestBase {
             b.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                     : HttpRequest.BodyPublishers.ofString(body));
             try {
-                HttpResponse<String> r = HTTP.send(b.build(), HttpResponse.BodyHandlers.ofString());
-                return new Res(r.statusCode(), r);
+                return HTTP.send(b.build(), handler);
             } catch (Exception e) {
                 throw new RuntimeException(method + " " + url + " failed", e);
             }

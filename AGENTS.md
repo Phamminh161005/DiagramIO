@@ -47,7 +47,7 @@
 - Build the backend REST API for an online UML and ERD diagram service.
 - Keep the current phase focused on account management, diagram storage, access control, sharing, version history, and restoration.
 - Do not implement frontend/canvas editing, real-time collaboration through WebSocket/CRDT/OT, third-party OAuth, or email password recovery.
-- Treat diagram export to PNG, SVG, PDF, and JSON as a Phase 2 capability. Do not add export endpoints to the current phase unless the user explicitly requests a scope change.
+- Diagram export to PNG, SVG, PDF, and JSON is the phase-2 capability B6 (scope change recorded in ADR-0008): a queued job rendered by a separate worker process. The synchronous `GET /api/v1/diagrams/{id}/export` exists only to measure the difference (`diagramio.export.mode=sync`); keep both behind that switch.
 
 ## API Contract
 
@@ -117,8 +117,19 @@
 | One write that is already safe on its own | No | delete a share; update a diagram (one `UPDATE ... WHERE version = :expected`); change a share role (one conditional `UPDATE`) |
 | Pure reads | No | get a diagram, list versions |
 | Calls to outside systems (email, HTTP, files) | Never inside a transaction | do them after commit |
+| Long CPU work | Never inside a transaction, never holding a connection | render an export between the claim and the result, each its own statement |
 
 - Keep transactions short: each one holds a pooled connection and any row locks until it ends.
+
+## Export Queue and Worker
+
+- Exports go through the `export_jobs` queue on PostgreSQL (ADR-0008) via `ExportJobRepository`, SQL only. Creating a job copies title, type, version and `data` inside the database (`INSERT ... SELECT`), so the file shows the diagram as it was when requested; never send `data` through the app for it.
+- The worker claims with one `UPDATE ... WHERE id = (SELECT ... FOR UPDATE SKIP LOCKED LIMIT 1)` and a lease (`locked_until`) from the database clock. Saving a result or an error must match the claim's `attempts` and `status = 'running'` (fencing token): a worker that lost its lease must not overwrite a newer attempt. A job reclaimed past `max-attempts` fails without rendering.
+- Never hold a transaction, a row lock or a pooled connection while rendering. Never drop the poll fallback: `LISTEN/NOTIFY` only shortens the wait.
+- Access is `Permission.EXPORT` through `DiagramAccess` (view plus an identity for the diagram: an account or its own share link; anonymous visitors of a public diagram get 401), checked again on every read of a job (status, file). Keep the per-requester pending limit (429 with `Retry-After`).
+- The worker is the same jar with profile `worker` (`web-application-type: none`, cache `none`). Any new configuration that needs the web server or the servlet API must be `@ConditionalOnWebApplication`; `ExportWorkerProcessE2eTest` starts the worker profile.
+- Renderers live in `infrastructure/export`; the domain must not import `java.awt`, `javax.imageio`, PDFBox or the PostgreSQL driver (`ArchitectureTest`). Images are capped (`max-image-side`, `max-image-pixels`). The Docker image must keep `fontconfig` and a font (`ttf-dejavu`): without them Java2D cannot draw text.
+- On a shared host the bench runs workers with `nice` (`WORKER_NICE`) on the SUT CPUs: rendering uses only CPU the API leaves idle.
 
 ## Implementation Practices
 

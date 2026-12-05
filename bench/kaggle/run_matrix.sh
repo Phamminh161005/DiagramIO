@@ -2,7 +2,7 @@
 # Chạy một ma trận đo trọn vẹn trong một phiên: ghi cấu hình máy, build jar từng cấu hình, tạo CSDL mẫu,
 # chạy mọi phép đo (lặp REPS lần, xen kẽ các cấu hình trong mỗi vòng), cuối cùng tổng hợp báo cáo.
 #
-#   bash bench/kaggle/run_matrix.sh [b12|b3|b4|b4r|b5|tune|m0|quick]
+#   bash bench/kaggle/run_matrix.sh [b12|b3|b4|b4r|b5|b6|tune|m0|quick]
 #
 # b12    C0 (v2.0-m0), C1 (B1, tag v2.1-b1), C2 (B2, cache Caffeine), C3 (B2, Caffeine + Redis): W1, W2, W3 và
 #        EXPLAIN của C0, C1; mỗi phép đo 3 lần, khoảng 6,5-7 giờ trên Kaggle (REPS=2: 4,7 giờ ở phiên 20261126)
@@ -23,6 +23,11 @@
 #        bulkhead mặc định (một nửa số CPU JVM thấy: 1 trên 3 CPU của hệ thống được đo); C5n2: bulkhead 2 (số CPU - 1,
 #        công thức của kế hoạch). Thêm W2 400 req/s ở C4x1 và C5 để thấy chi phí của B5 khi không có bão. Mỗi phép đo
 #        2 lần, khoảng 1,5 giờ
+# b6     xuất sơ đồ qua hàng đợi và worker riêng (B6): W6 = W2 400 req/s cộng 30 yêu cầu xuất PNG sơ đồ lớn rải trong
+#        10 giây từ giây 60 của pha đo. Một instance sau Nginx ở mọi cấu hình. C6s: vẽ ngay trong request (bản đồng
+#        bộ, cách làm khi chưa có hàng đợi); C6: hàng đợi, 1 worker; C6w2: 2 worker (competing consumers). Worker chạy
+#        với nice 10 trên cùng CPU của hệ thống được đo. W6k ở C6w2: giết worker 1 giữa đợt xuất, mọi job vẫn phải
+#        xong. Mỗi phép đo 2 lần, khoảng 1,5 giờ
 # tune   tinh chỉnh runtime của B1, mỗi lần một biến: pool Hikari 10 (mặc định) / 20, virtual threads; W2
 #
 # Warm-up 180 giây từ b3 trở đi: phiên b12 (60 giây) cho thấy JIT còn chạy suốt phút đầu của pha đo (CPU app ở
@@ -33,8 +38,9 @@
 # quick  chạy thử vài phút với dữ liệu nhỏ, để kiểm tra môi trường (gồm Redis, EXPLAIN) trước khi chạy thật
 #
 # Mỗi cấu hình là một git ref (REF_<cấu hình>) cộng tham số cho app (ARGS_<cấu hình>), số instance sau Nginx
-# (INSTANCES_<cấu hình>, 0 = một app nghe thẳng) và heap mỗi instance (HEAP_<cấu hình>: split = chia đều JVM_HEAP,
-# hoặc một kích thước như 2g); các biến này ghi đè giá trị mặc định của ma trận. Cùng một ref chỉ build một lần (C2,
+# (INSTANCES_<cấu hình>, 0 = một app nghe thẳng), heap mỗi instance (HEAP_<cấu hình>: split = chia đều JVM_HEAP,
+# hoặc một kích thước như 2g) và số worker xuất sơ đồ (WORKERS_<cấu hình>, B6); các biến này ghi đè giá trị mặc định
+# của ma trận. Cùng một ref chỉ build một lần (C2,
 # C3 dùng chung một file jar, khác chế độ cache).
 # Một dòng của PLAN có thể kèm ONLY=<cấu hình>[,<cấu hình>...]: chỉ chạy ở các cấu hình đó (W7 chỉ có nghĩa khi có
 # nhiều instance).
@@ -45,7 +51,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
 matrix=${1:-b12}
-declare -A DEFAULT_REF=() DEFAULT_ARGS=() DEFAULT_INSTANCES=() DEFAULT_HEAP=()
+declare -A DEFAULT_REF=() DEFAULT_ARGS=() DEFAULT_INSTANCES=() DEFAULT_HEAP=() DEFAULT_WORKERS=()
 EXPLAIN=()
 case "$matrix" in
   b12)
@@ -134,6 +140,20 @@ case "$matrix" in
     )
     PROFILE_PLAN=()
     ;;
+  b6)
+    CONFIGS=(C6s C6 C6w2)
+    DEFAULT_ARGS=([C6s]="--diagramio.cache.mode=two-level --diagramio.export.mode=sync"
+                  [C6]="--diagramio.cache.mode=two-level" [C6w2]="--diagramio.cache.mode=two-level")
+    DEFAULT_INSTANCES=([C6s]=1 [C6]=1 [C6w2]=1)
+    DEFAULT_WORKERS=([C6]=1 [C6w2]=2)
+    : "${REPS:=2}" "${SCALE:=1.0}" "${WARMUP:=180}" "${MEASURE:=180}"
+    # Đợt xuất từ giây 60, các yêu cầu rải trong 10 giây; cửa sổ "trong" kéo 60 giây để gồm cả lúc worker còn vẽ
+    PLAN=(
+      "w6 fixed 400 WARMUP_RAMP=90 EXPORT_COUNT=30 EXPORT_AT=60 EXPORT_SPREAD=10 EXPORT_WINDOW=60"
+      "w6k fixed 400 WARMUP_RAMP=90 EXPORT_COUNT=30 EXPORT_AT=60 EXPORT_SPREAD=10 EXPORT_WINDOW=60 ONLY=C6w2"
+    )
+    PROFILE_PLAN=()
+    ;;
   tune)
     CONFIGS=(C1 C1pool20 C1vt)
     DEFAULT_REF=([C1]=v2.1-b1 [C1pool20]=v2.1-b1 [C1vt]=v2.1-b1)
@@ -166,13 +186,18 @@ case "$matrix" in
     ;;
   quick)
     # Cây làm việc hiện tại ở ba chế độ cache (đường không cache, Caffeine, Redis), cộng hai instance sau Nginx
-    # với cả hai kiểu sự cố của W7, cộng một instance sau Nginx với giới hạn thật của B5 cho W5
-    CONFIGS=(C1 C2 C3 C4x2 C5)
+    # với cả hai kiểu sự cố của W7, cộng một instance sau Nginx với giới hạn thật của B5 cho W5, cộng xuất sơ đồ của
+    # B6 ở cả hai cách: hàng đợi với 2 worker (W6, W6k) và vẽ ngay trong request (W6)
+    CONFIGS=(C1 C2 C3 C4x2 C5 C6 C6s)
     DEFAULT_ARGS=([C1]="--diagramio.cache.mode=none" [C2]="--diagramio.cache.mode=local"
                   [C3]="--diagramio.cache.mode=two-level" [C4x2]="--diagramio.cache.mode=two-level"
-                  [C5]="--diagramio.cache.mode=two-level --diagramio.rate-limit.credentials-per-ip.capacity=20 --diagramio.rate-limit.refresh-per-ip.capacity=60")
-    DEFAULT_INSTANCES=([C4x2]=2 [C5]=1)
+                  [C5]="--diagramio.cache.mode=two-level --diagramio.rate-limit.credentials-per-ip.capacity=20 --diagramio.rate-limit.refresh-per-ip.capacity=60"
+                  [C6]="--diagramio.cache.mode=two-level --diagramio.export.lease=15s"
+                  [C6s]="--diagramio.cache.mode=two-level --diagramio.export.mode=sync")
+    DEFAULT_INSTANCES=([C4x2]=2 [C5]=1 [C6]=1 [C6s]=1)
+    DEFAULT_WORKERS=([C6]=2)
     DEFAULT_HEAP=([C4x2]=768m)   # thử cả nhánh heap cố định cho mỗi instance
+    # C6: hạn giữ việc 15 giây (mặc định 60) để job của worker bị giết ở W6k được lấy lại trong pha đo ngắn của quick
     EXPLAIN=(C1)
     : "${REPS:=1}" "${SCALE:=0.02}" "${WARMUP:=10}" "${MEASURE:=20}"
     export PROFILE_SECONDS=${PROFILE_SECONDS:-10}
@@ -184,11 +209,13 @@ case "$matrix" in
       "w7 fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=60 ONLY=C4x2"
       "w7r fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=90 ROLL_SETTLE=10 ONLY=C4x2"
       "w5 fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=40 STORM_RATE=20 STORM_AT=10 STORM_DURATION=20 STORM_VICTIMS=5 STORM_MAX_VUS=60 ONLY=C5"
+      "w6 fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=60 EXPORT_COUNT=6 EXPORT_AT=10 EXPORT_SPREAD=5 EXPORT_WINDOW=30 EXPORT_TIMEOUT=40 ONLY=C6,C6s"
+      "w6k fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=60 EXPORT_COUNT=6 EXPORT_AT=10 EXPORT_SPREAD=5 EXPORT_WINDOW=30 EXPORT_TIMEOUT=40 ONLY=C6"
     )
     PROFILE_PLAN=("w2 fixed 50 MAX_VUS=100 PRE_VUS=20")
     ;;
   *)
-    die "ma trận không có: $matrix (b12 | b3 | b4 | b4r | b5 | tune | m0 | quick)"
+    die "ma trận không có: $matrix (b12 | b3 | b4 | b4r | b5 | b6 | tune | m0 | quick)"
     ;;
 esac
 export WARMUP MEASURE
@@ -199,16 +226,18 @@ log "Phiên đo $session (ma trận $matrix, ${#CONFIGS[@]} cấu hình, $REPS l
 # Một lệnh in thông tin lỗi không được làm dừng cả phiên (env.txt vẫn có phần còn lại)
 bash "$BENCH_DIR/kaggle/env_report.sh" > "$session/env.txt" 2>&1 || log "CẢNH BÁO: env_report.sh báo lỗi, xem env.txt"
 
-declare -A JARS ARGS BUILT CFG_INSTANCES CFG_HEAP
+declare -A JARS ARGS BUILT CFG_INSTANCES CFG_HEAP CFG_WORKERS
 for cfg in "${CONFIGS[@]}"; do
   ref_var="REF_$cfg"
   args_var="ARGS_$cfg"
   instances_var="INSTANCES_$cfg"
   heap_var="HEAP_$cfg"
+  workers_var="WORKERS_$cfg"
   ref=${!ref_var:-${DEFAULT_REF[$cfg]:-HEAD}}
   ARGS[$cfg]=${!args_var-${DEFAULT_ARGS[$cfg]:-}}
   CFG_INSTANCES[$cfg]=${!instances_var:-${DEFAULT_INSTANCES[$cfg]:-0}}
   CFG_HEAP[$cfg]=${!heap_var:-${DEFAULT_HEAP[$cfg]:-split}}
+  CFG_WORKERS[$cfg]=${!workers_var:-${DEFAULT_WORKERS[$cfg]:-0}}
   if [ "$matrix" = quick ] && [ -z "${!ref_var:-}" ]; then
     ref=WORKTREE
   fi
@@ -253,7 +282,7 @@ run_entry() {  # run_entry <rep> <cfg> <entry> [--profile]
   env "${kept[@]}" APP_ARGS="${ARGS[$cfg]}" INSTANCE_HEAP="${CFG_HEAP[$cfg]}" \
     bash "$BENCH_DIR/kaggle/run_one.sh" --config "$cfg" --jar "${JARS[$cfg]}" \
     --workload "$workload" --mode "$mode" --level "$level" --rep "$rep" --session "$session" \
-    --instances "${CFG_INSTANCES[$cfg]}" $extra \
+    --instances "${CFG_INSTANCES[$cfg]}" --workers "${CFG_WORKERS[$cfg]}" $extra \
     || log "CẢNH BÁO: lần chạy $cfg $entry (lặp $rep) lỗi, chạy tiếp các lần khác"
 }
 

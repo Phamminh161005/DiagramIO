@@ -77,8 +77,23 @@ export const STORM_MAX_VUS = int('STORM_MAX_VUS', 400);
 export const STORM_KINDS = ['stuffing', 'spray', 'rush'];
 // Kết quả mỗi lần đăng nhập của bão: 200, 401 (mật khẩu đã được kiểm tra), 429, 503, còn lại (5xx, 502, hết giờ)
 export const STORM_OUTCOMES = ['ok', 'rejected', 'limited', 'busy', 'error'];
-// W5 chia pha đo thành các ô SLOT giây để vẽ p95 theo thời gian quanh cơn bão
+
+// W6 (B6): một đợt yêu cầu xuất sơ đồ chạy cùng W2, giữa pha đo (bench/k6/lib/exports.js). EXPORT_COUNT = 0: không có
+export const EXPORT_COUNT = int('EXPORT_COUNT', 0);          // số yêu cầu xuất của cả đợt
+export const EXPORT_AT = int('EXPORT_AT', 60);               // giây kể từ đầu pha đo
+export const EXPORT_SPREAD = int('EXPORT_SPREAD', 10);       // các yêu cầu rải đều trong chừng này giây
+export const EXPORT_WINDOW = int('EXPORT_WINDOW', 60);       // cửa sổ "trong đợt xuất" (gồm cả lúc worker còn vẽ)
+export const EXPORT_FORMAT = __ENV.EXPORT_FORMAT || 'png';
+export const EXPORT_SIZE = __ENV.EXPORT_SIZE || 'L';         // cỡ sơ đồ được xuất (L: 0,5-1,5 MB)
+// async: POST rồi hỏi trạng thái tới khi xong rồi tải file; sync: GET /diagrams/{id}/export (bản trước B6)
+export const EXPORT_MODE = __ENV.EXPORT_MODE || 'async';
+export const EXPORT_TIMEOUT = int('EXPORT_TIMEOUT', 150);    // giây tối đa cho một yêu cầu xuất (kể cả chờ hàng đợi)
+export const EXPORT_OUTCOMES = ['done', 'failed', 'rejected', 'timeout'];
+
+// W5 và W6 chia pha đo thành cửa sổ trước, trong, sau sự kiện, và các ô SLOT giây để vẽ p95 theo thời gian
 export const SLOT = 10;
+export const WINDOW = STORM_RATE > 0 ? { at: STORM_AT, duration: STORM_DURATION }
+  : EXPORT_COUNT > 0 ? { at: EXPORT_AT, duration: EXPORT_WINDOW } : null;
 
 if (['closed', 'fixed', 'capacity'].indexOf(MODE) < 0) {
   throw new Error(`MODE phải là closed, fixed hoặc capacity, nhận được "${MODE}"`);
@@ -100,6 +115,21 @@ if (STORM_RATE > 0) {
     throw new Error('STORM_VICTIMS, STORM_BOTS, STORM_ADDRESSES phải lớn hơn 0');
   }
 }
+if (EXPORT_COUNT > 0) {
+  if (STORM_RATE > 0) {
+    throw new Error('không chạy cùng lúc bão đăng nhập (STORM_RATE) và đợt xuất (EXPORT_COUNT)');
+  }
+  if (MODE !== 'fixed') {
+    throw new Error(`đợt xuất (EXPORT_COUNT) chỉ chạy với MODE=fixed, nhận được "${MODE}"`);
+  }
+  if (EXPORT_AT < 0 || EXPORT_SPREAD <= 0 || EXPORT_WINDOW < EXPORT_SPREAD || EXPORT_AT + EXPORT_WINDOW > MEASURE) {
+    throw new Error(`đợt xuất phải nằm trong pha đo: EXPORT_AT ${EXPORT_AT}, EXPORT_SPREAD ${EXPORT_SPREAD},`
+      + ` EXPORT_WINDOW ${EXPORT_WINDOW}, MEASURE ${MEASURE}`);
+  }
+  if (['async', 'sync'].indexOf(EXPORT_MODE) < 0) {
+    throw new Error(`EXPORT_MODE phải là async hoặc sync, nhận được "${EXPORT_MODE}"`);
+  }
+}
 
 /** Cấu hình đã dùng, ghi kèm kết quả để mỗi lần chạy tự mô tả được. */
 export const RUN_CONFIG = {
@@ -112,5 +142,9 @@ export const RUN_CONFIG = {
   storm: STORM_RATE > 0 ? {
     rate: STORM_RATE, at: STORM_AT, duration: STORM_DURATION, stuffing: STORM_STUFFING, spray: STORM_SPRAY,
     victims: STORM_VICTIMS, bots: STORM_BOTS, addresses: STORM_ADDRESSES, maxVus: STORM_MAX_VUS, slot: SLOT,
+  } : null,
+  exports: EXPORT_COUNT > 0 ? {
+    count: EXPORT_COUNT, at: EXPORT_AT, spread: EXPORT_SPREAD, duration: EXPORT_WINDOW, format: EXPORT_FORMAT,
+    size: EXPORT_SIZE, mode: EXPORT_MODE, timeout: EXPORT_TIMEOUT, slot: SLOT,
   } : null,
 };

@@ -27,6 +27,11 @@ public record Caller(UUID userId, UUID sharedDiagramId, ShareRole shareRole) {
         return diagram.isPublic() || canViewHistory(diagram);
     }
 
+    /** Xem được sơ đồ và người gọi có tài khoản hoặc link của sơ đồ này (xuất sơ đồ, B6). */
+    public boolean canExport(DiagramAccessInfo diagram) {
+        return canView(diagram) && hasIdentityFor(diagram);
+    }
+
     /** Chỉ owner: xóa sơ đồ, quản lý liên kết chia sẻ. Token chia sẻ (kể cả edit) không đủ. */
     public boolean canManage(DiagramAccessInfo diagram) {
         return diagram.isOwner(userId);

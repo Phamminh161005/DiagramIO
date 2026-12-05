@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 đã đo (phiên `b4`, mục 8); chỗ sửa Nginx rút ra từ phiên đó đã kiểm lại ở phiên `b5`. B5 đã đo (phiên `b5`, mục 9) |
+| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 đã đo (phiên `b4`, mục 8); chỗ sửa Nginx rút ra từ phiên đó đã kiểm lại ở phiên `b5`. B5 đã đo (phiên `b5`, mục 9). B6 đã làm và kiểm chứng, chờ phiên `b6` (mục 10) |
 | Phiên đo | [`20261126-144513-b12`](../../bench/results/20261126-144513-b12/report.md), Kaggle CPU, 26-27/11/2026; [`20261127-152353-b3`](../../bench/results/20261127-152353-b3/report.md), Kaggle CPU, 27/11/2026; [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md), Kaggle CPU, 28/11/2026; [`20261201-131556-b5`](../../bench/results/20261201-131556-b5/report.md), Kaggle CPU, 01/12/2026 |
 | Phương pháp | [ADR-0001](../adr/0001-phuong-phap-do.md); cách chạy lại: [bench/README.md](../../bench/README.md) |
-| Quyết định liên quan | [ADR-0002](../adr/0002-toi-uu-truy-cap-du-lieu.md) (B1), [ADR-0003](../adr/0003-cache-hai-tang-etag.md) (B2), [ADR-0004](../adr/0004-cache-token-chia-se.md) (B3), [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md) (B4), [ADR-0007](../adr/0007-bao-ve-dang-nhap.md) (B5) |
+| Quyết định liên quan | [ADR-0002](../adr/0002-toi-uu-truy-cap-du-lieu.md) (B1), [ADR-0003](../adr/0003-cache-hai-tang-etag.md) (B2), [ADR-0004](../adr/0004-cache-token-chia-se.md) (B3), [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md) (B4), [ADR-0007](../adr/0007-bao-ve-dang-nhap.md) (B5), [ADR-0008](../adr/0008-xuat-so-do-bat-dong-bo.md) (B6) |
 | Mốc so sánh | [Đánh giá hiện trạng](danh-gia-hien-trang.md) (C0, phiên M0) |
 
 ## 1. Tóm tắt
@@ -429,7 +429,25 @@ C4x1 của phiên này trùng cấu hình C4x1 của `b4` (một instance sau Ng
 
 Bậc 40 ms của PUT qua Nginx đã biến mất; p99 sau Nginx về ngang app nghe thẳng. Hai phiên khác ngày nhưng cùng loại máy, nên so mức độ là hợp lý; con số chính xác chỉ so trong một phiên.
 
-## 10. Giới hạn
+## 10. B6: xuất sơ đồ qua hàng đợi (chờ phiên `b6`)
+
+B6 đưa xuất PNG, SVG, PDF, JSON vào pha 2 bằng hàng đợi trên PostgreSQL và worker là tiến trình riêng ([ADR-0008](../adr/0008-xuat-so-do-bat-dong-bo.md)). Phần đúng đắn đã kiểm chứng bằng test (đơn vị, PostgreSQL thật, E2E với worker trong cùng tiến trình và worker là tiến trình riêng) và bằng ảnh Docker thật. Phần hiệu năng chờ phiên `b6` trên Kaggle (`run_matrix.sh b6`, tag `v2.6-b6`):
+
+| Cấu hình | Cách xuất | Worker |
+|---|---|---|
+| C6s | đồng bộ, vẽ trong request (cách làm khi chưa có hàng đợi) | không có |
+| C6 | hàng đợi | 1 tiến trình, `nice 10`, cùng 3 CPU của hệ thống được đo |
+| C6w2 | hàng đợi | 2 tiến trình; thêm W6k: `kill -9` worker 1 giữa đợt xuất |
+
+W6 là W2 400 req/s cộng 30 yêu cầu xuất PNG sơ đồ cỡ L (0,5-1,5 MB) rải trong 10 giây từ giây 60 của pha đo. Câu hỏi phiên đo phải trả lời:
+
+- QA-P4: p95 của các endpoint khác trong đợt xuất tăng không quá 20% so với trước đợt xuất, và 100% yêu cầu xuất có file. Dự kiến C6s không đạt (luồng Tomcat vẽ ảnh, tranh 3 CPU với request), C6 và C6w2 đạt.
+- Thời gian từ lúc yêu cầu tới lúc có file (p50, p95), thời gian chờ hàng đợi và thời gian vẽ; số job mỗi phút với 1 và 2 worker. Trên một máy, worker chỉ có phần CPU mà API để thừa, nên job xong chậm hơn bản đồng bộ là cái giá có chủ đích.
+- W6k: không job nào mất; job của worker bị giết được worker còn lại lấy lại sau hạn giữ việc (60 giây).
+
+Số đo trên máy dev trước phiên `b6` (một luồng, JIT đã ấm, sơ đồ sinh bằng `bench/seed/gen.py`): PNG của sơ đồ 0,5-1,5 MB mất 0,6-0,9 giây và tới 85 MB heap mỗi lần vẽ; PDF tương tự; SVG 17-75 ms; JSON vài ms.
+
+## 11. Giới hạn
 
 - Hai lần lặp cho mỗi phép đo (khoảng min-max chỉ có hai điểm); chọn để vừa một phiên Kaggle 12 giờ.
 - Số của C3, và một phần của C2, ở phiên `b12` chịu ảnh hưởng của lỗi ở mục 6.1 và warm-up ngắn ở mục 6.2. Mục 7.2 có số đo lại.
@@ -438,9 +456,9 @@ Bậc 40 ms của PUT qua Nginx đã biến mất; p99 sau Nginx về ngang app 
 - SLO p95 ≤ 100 ms không hợp với W3 (PUT 1 MB đã gần 150 ms). Báo cáo dùng thêm "phục vụ kịp tới" cho W3.
 - Máy ảo Kaggle có thể bị chiếm CPU giữa phiên (steal tới 10,6% trong phiên `b3`). Kiểm tra tính hợp lệ chỉ cảnh báo khi steal trung bình cả pha đo vượt 5%, nên những đợt ngắn vẫn lọt qua. Khi một chênh lệch nhỏ (dưới 10%) quan trọng, cần xem CPU k6 cho mỗi request như một tiến trình đối chứng (mục 7.3).
 
-## 11. Việc tiếp theo
+## 12. Việc tiếp theo
 
-1. B6: xuất PNG/SVG/PDF qua hàng đợi và worker riêng, W6.
+1. Chạy phiên `b6` trên Kaggle và ghi kết quả của B6 vào mục 10.
 2. Lượt đo cuối của pha 2 (C0 so với C-final) có thêm số cho chỗ sửa 2, 3 của B4 (mục 8.5).
 3. Tùy chọn cho B5 (mục 9.2): giới hạn tốc độ băm mật khẩu thay cho số phép băm cùng lúc, nếu cần giữ các endpoint khác trong mức +20% khi có bão.
 4. Tùy chọn: ma trận `tune` (pool Hikari 20, virtual threads). Phiên `b3` cho thấy pool 10 thừa ở 400 req/s: trung bình 0,7-1,0 kết nối đang dùng, không request nào phải chờ. Vì vậy B4 dùng tổng 12 kết nối chia đều cho các instance (12, 6, 4).

@@ -28,6 +28,8 @@ tags:
   name: Auth
 - description: Tài khoản của người đang đăng nhập
   name: Users
+- description: "Xuất sơ đồ ra SVG, PNG, PDF, JSON qua hàng đợi và worker riêng"
+  name: Export
 paths:
   /api/v1/auth/login:
     post:
@@ -544,6 +546,141 @@ paths:
       summary: Cập nhật sơ đồ
       tags:
       - Diagrams
+  /api/v1/diagrams/{id}/export:
+    get:
+      description: "Chỉ bật khi diagramio.export.mode=sync: vẽ trong luồng xử lý request,\
+        \ cách làm trước B6. Chế độ mặc định (bất đồng bộ) trả 404, dùng POST /api/v1/diagrams/{id}/exports."
+      operationId: exportNow
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "svg, png, pdf hoặc json"
+        in: query
+        name: format
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+          description: "File, kèm Content-Disposition"
+        "400":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "format không phải svg, png, pdf, json"
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Chưa đăng nhập và không có link của sơ đồ (khách xem sơ đồ
+            công khai cũng phải đăng nhập mới xuất được)
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không đủ quyền với sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Không tìm thấy sơ đồ hoặc job, hoặc chế độ xuất này đang tắ\
+            t"
+      summary: "Xuất sơ đồ ngay trong request (đồng bộ, để so sánh)"
+      tags:
+      - Export
+  /api/v1/diagrams/{id}/exports:
+    post:
+      description: "Xếp một job vào hàng đợi rồi trả ngay. Nội dung sơ đồ được ché\
+        p vào job lúc này, nên file đúng version hiện tại dù sơ đồ đổi sau. Hỏi trạ\
+        ng thái ở Location (gợi ý mỗi Retry-After giây). Người xem được sơ đồ và có\
+        \ tài khoản hoặc link của sơ đồ."
+      operationId: request
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExportRequest"
+        required: true
+      responses:
+        "202":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ExportJobResponse"
+          description: "Đã nhận, job đang chờ"
+          headers:
+            Location:
+              description: Đường dẫn trạng thái job
+              schema:
+                type: string
+              style: simple
+            Retry-After:
+              description: Số giây nên chờ trước khi hỏi trạng thái
+              schema:
+                type: integer
+              style: simple
+        "400":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "format không phải svg, png, pdf, json"
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Chưa đăng nhập và không có link của sơ đồ (khách xem sơ đồ
+            công khai cũng phải đăng nhập mới xuất được)
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không đủ quyền với sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Không tìm thấy sơ đồ hoặc job, hoặc chế độ xuất này đang tắ\
+            t"
+        "429":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Đã có quá nhiều job của bạn đang chờ (mặc định 5); thử lại
+            khi một job xong
+          headers:
+            Retry-After:
+              description: Số giây nên chờ trước khi thử lại
+              schema:
+                type: integer
+              style: simple
+      summary: Yêu cầu xuất sơ đồ (bất đồng bộ)
+      tags:
+      - Export
   /api/v1/diagrams/{id}/shares:
     get:
       description: Chỉ chủ sở hữu (Owner) mới có quyền truy cập.
@@ -959,6 +1096,103 @@ paths:
       summary: Khôi phục sơ đồ về phiên bản đã chọn
       tags:
       - Diagram versions
+  /api/v1/exports/{jobId}:
+    get:
+      description: Ai xuất được sơ đồ thì xem được job của sơ đồ đó (kiểm tra lại
+        quyền mỗi lần hỏi).
+      operationId: status
+      parameters:
+      - in: path
+        name: jobId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ExportJobResponse"
+          description: "Trạng thái; khi done có downloadUrl, khi failed có error.\
+            \ Job chưa xong thì có Retry-After"
+          headers:
+            Retry-After:
+              description: Số giây nên chờ trước khi hỏi lại
+              schema:
+                type: integer
+              style: simple
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Chưa đăng nhập và không có link của sơ đồ (khách xem sơ đồ
+            công khai cũng phải đăng nhập mới xuất được)
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không đủ quyền với sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Không tìm thấy sơ đồ hoặc job, hoặc chế độ xuất này đang tắ\
+            t"
+      summary: Trạng thái một job xuất
+      tags:
+      - Export
+  /api/v1/exports/{jobId}/file:
+    get:
+      operationId: file
+      parameters:
+      - in: path
+        name: jobId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+          description: "File (image/svg+xml, image/png, application/pdf hoặc application/json),\
+            \ kèm Content-Disposition"
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Chưa đăng nhập và không có link của sơ đồ (khách xem sơ đồ
+            công khai cũng phải đăng nhập mới xuất được)
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không đủ quyền với sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Không tìm thấy sơ đồ hoặc job, hoặc chế độ xuất này đang tắ\
+            t"
+        "409":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Job chưa xong hoặc đã thất bại
+      summary: Tải file của một job đã xong
+      tags:
+      - Export
   /api/v1/health:
     get:
       operationId: health
@@ -1256,6 +1490,62 @@ components:
         timestamp:
           type: string
           format: date-time
+    ExportJobResponse:
+      type: object
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        diagramId:
+          type: string
+          format: uuid
+        downloadUrl:
+          type: string
+          description: Đường dẫn tải file (chỉ khi done)
+        error:
+          type: string
+          description: Lý do thất bại (chỉ khi failed)
+        finishedAt:
+          type: string
+          format: date-time
+        format:
+          type: string
+          enum:
+          - svg
+          - png
+          - pdf
+          - json
+        id:
+          type: string
+          format: uuid
+          description: Mã job (UUID ngẫu nhiên)
+        renderedVersion:
+          type: integer
+          format: int32
+          description: "Version của sơ đồ được xuất: nội dung lúc tạo job, sơ đồ đ\
+            ổi sau đó không ảnh hưởng"
+        status:
+          type: string
+          description: "queued: đang chờ; running: đang vẽ; done: xong, tải ở downloadUrl;\
+            \ failed: thất bại sau số lần thử tối đa (xem error)"
+          enum:
+          - queued
+          - running
+          - done
+          - failed
+    ExportRequest:
+      type: object
+      properties:
+        format:
+          type: string
+          description: Định dạng file
+          enum:
+          - svg
+          - png
+          - pdf
+          - json
+          example: png
+          minLength: 1
     LoginRequest:
       type: object
       properties:

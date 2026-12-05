@@ -5,7 +5,8 @@
 #   bash bench/collect/pg_stats.sh dump <thư mục>  xuất CSV sau khi app đã dừng (backend đã đẩy hết thống kê)
 #
 # Xuất: pg_stat_statements (câu lệnh tốn thời gian nhất), pg_stat_database, pg_stat_user_tables,
-# pg_statio_user_tables (gồm khối TOAST, nơi chứa cột data lớn), pg_stat_bgwriter, kích thước bảng.
+# pg_statio_user_tables (gồm khối TOAST, nơi chứa cột data lớn), pg_stat_bgwriter, kích thước bảng; với W6 (B6) thêm
+# từng job xuất: định dạng, trạng thái, số lần thử, thời gian chờ trong hàng đợi và thời gian vẽ theo đồng hồ của CSDL.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../kaggle/env.sh"
 
@@ -28,6 +29,12 @@ EOF
 \\copy (SELECT relname, heap_blks_read, heap_blks_hit, idx_blks_read, idx_blks_hit, toast_blks_read, toast_blks_hit, tidx_blks_read, tidx_blks_hit FROM pg_statio_user_tables ORDER BY relname) TO '$out/pg_statio_user_tables.csv' CSV HEADER
 \\copy (SELECT c.relname, pg_total_relation_size(c.oid) AS total_bytes, pg_relation_size(c.oid) AS heap_bytes, COALESCE(pg_total_relation_size(c.reltoastrelid), 0) AS toast_bytes FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' ORDER BY 2 DESC) TO '$out/pg_table_sizes.csv' CSV HEADER
 EOF
+    # Bảng có từ B6; CSDL của bản dựng cũ hơn không có thì bỏ qua
+    if [ "$(pg_bench -d "$DB_RUN" -At -c "SELECT to_regclass('public.export_jobs') IS NOT NULL")" = t ]; then
+      pg_bench -d "$DB_RUN" << EOF
+\\copy (SELECT id, format, status, attempts, octet_length(source_data::text) AS source_bytes, octet_length(result) AS result_bytes, extract(epoch FROM created_at) AS created_s, extract(epoch FROM started_at - created_at) AS queued_s, extract(epoch FROM finished_at - started_at) AS render_s, extract(epoch FROM finished_at - created_at) AS total_s, error FROM export_jobs ORDER BY created_at) TO '$out/export_jobs.csv' CSV HEADER
+EOF
+    fi
     ;;
   *)
     die "hành động không hợp lệ: $action"

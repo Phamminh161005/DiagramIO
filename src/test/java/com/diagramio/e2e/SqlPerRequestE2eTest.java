@@ -174,6 +174,17 @@ class SqlPerRequestE2eTest extends E2eTestBase {
         measure("DELETE /diagrams/{id}/shares/{sid}", "chủ sơ đồ", "", expect(204, 1, 0, 0, 1, 0, 2, 0),
                 delete(API + "/diagrams/" + id + "/shares/" + shareId).as(owner));
 
+        // ---- Xuất (B6): data được chép vào job ngay trong CSDL (INSERT ... SELECT), không đi qua app. Context này
+        // không có worker, nên job ở lại hàng đợi
+        Res export = measure("POST /diagrams/{id}/exports", "chủ sơ đồ", "data 50 KB, xếp vào hàng đợi",
+                expect(202, 2, 1, 0, 0, 0, 3, 0),
+                post(API + "/diagrams/" + id + "/exports").as(owner).json(obj("format", "png")));
+        String exportLocation = API + "/exports/" + export.json().path("id").asText();
+        measure("GET /exports/{jobId}", "chủ sơ đồ", "trạng thái", expect(200, 2, 0, 0, 0, 0, 2, 0),
+                get(exportLocation).as(owner));
+        measure("GET /exports/{jobId}/file", "chủ sơ đồ", "chưa xong, trả 409", expect(409, 2, 0, 0, 0, 0, 2, 0),
+                get(exportLocation + "/file").as(owner));
+
         // ---- Danh sách: một người có đủ một trang sơ đồ 50 KB; trang và tổng số nằm trong một câu lệnh
         Actor lister = registerAndLogin();
         for (int i = 0; i < PAGE_SIZE; i++) {

@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.Map;
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
 import org.springframework.boot.actuate.autoconfigure.web.server.ManagementPortType;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -49,6 +50,8 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  * Actuator bị chặn ở đây, kể cả với người đã đăng nhập. ManagementEndpointsE2eTest kiểm tra cấu hình này.
  */
 @Configuration
+// Tiến trình worker xuất sơ đồ (profile worker, B6) không có web server
+@ConditionalOnWebApplication
 public class SecurityConfig {
 
     private static final String[] MANAGEMENT_ENDPOINTS = {"health", "prometheus"};

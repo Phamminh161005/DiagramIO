@@ -22,8 +22,10 @@ RUN java -Djarmode=tools -jar app.jar extract --layers --launcher --destination 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 
-# Không chạy app bằng root
-RUN addgroup -S app && adduser -S app -G app
+# Font cho việc vẽ PNG, PDF khi xuất sơ đồ (B6, ADR-0008): Java2D cần fontconfig và ít nhất một font; DejaVu có đủ chữ
+# tiếng Việt. Không chạy app bằng root
+RUN apk add --no-cache fontconfig ttf-dejavu \
+    && addgroup -S app && adduser -S app -G app
 USER app
 
 COPY --from=layers /app/extracted/dependencies/ ./

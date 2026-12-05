@@ -24,6 +24,7 @@
         <!-- Bản đi kèm Spring Boot 3.4.5 (1.20.6) không chạy được với Docker Engine 29+ -->
         <testcontainers.version>1.21.4</testcontainers.version>
         <datasource-proxy.version>1.11.1</datasource-proxy.version>
+        <pdfbox.version>3.0.4</pdfbox.version>
     </properties>
 
     <dependencies>
@@ -80,6 +81,18 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>${springdoc.version}</version>
+        </dependency>
+        <!-- Xuất sơ đồ ra PDF (B6, ADR-0008). commons-logging bị bỏ: spring-jcl đã cung cấp đúng API đó -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>${pdfbox.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>commons-logging</groupId>
+                    <artifactId>commons-logging</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <!-- Spring Boot tự đọc file .env (không có file thì bỏ qua) -->
         <dependency>

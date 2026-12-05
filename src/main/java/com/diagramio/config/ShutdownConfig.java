@@ -5,6 +5,7 @@ import org.apache.catalina.connector.Connector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.boot.web.context.WebServerGracefulShutdownLifecycle;
 import org.springframework.boot.web.embedded.tomcat.TomcatWebServer;
@@ -33,6 +34,8 @@ import org.springframework.context.annotation.Configuration;
  * có trong các context như vậy và context sẽ không khởi động được.
  */
 @Configuration
+// Tiến trình worker xuất sơ đồ (profile worker, B6) không có web server
+@ConditionalOnWebApplication
 public class ShutdownConfig {
 
     @Bean

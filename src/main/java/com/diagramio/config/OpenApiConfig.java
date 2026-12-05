@@ -10,6 +10,7 @@ import io.swagger.v3.oas.models.security.SecurityScheme;
 import io.swagger.v3.oas.models.servers.Server;
 import java.util.List;
 import org.springdoc.core.utils.SpringDocUtils;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -18,6 +19,8 @@ import org.springframework.context.annotation.Configuration;
  * endpoint công khai đánh dấu @SecurityRequirements() để bỏ yêu cầu này.
  */
 @Configuration
+// Tiến trình worker xuất sơ đồ (profile worker, B6) không có web server
+@ConditionalOnWebApplication
 public class OpenApiConfig {
 
     public static final String BEARER_AUTH = "bearerAuth";

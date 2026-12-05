@@ -71,6 +71,26 @@ services:
     networks:
       - diagramio
 
+  worker:
+    # Worker xuất sơ đồ (B6, ADR-0008): cùng image với app, profile worker, không có web server và không mở cổng nào.
+    # Lấy job từ hàng đợi trên PostgreSQL; chạy nhiều bản bằng --scale worker=2 (các worker không bao giờ lấy trùng job)
+    image: diagramio-app
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: worker
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-diagram_app}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-root}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-secretpassword}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-secret-please-change-it-32chars}
+      WORKER_THREADS: ${WORKER_THREADS:-1}
+    # Ảnh của một sơ đồ lớn có thể tới vài chục MB trong bộ nhớ lúc vẽ
+    mem_limit: ${WORKER_MEMORY:-1g}
+    networks:
+      - diagramio
+
 volumes:
   postgres_data:
 

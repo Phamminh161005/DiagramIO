@@ -38,5 +38,6 @@ COPY --from=layers /app/extracted/application/ ./
 # Ghi đè bằng biến môi trường JAVA_TOOL_OPTIONS khi chạy.
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
 
+# Cùng image chạy được worker xuất sơ đồ: đặt SPRING_PROFILES_ACTIVE=worker (docker-compose.yml, service worker)
 EXPOSE 8080
 ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]

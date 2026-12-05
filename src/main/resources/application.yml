@@ -110,6 +110,14 @@ diagramio:
     login-failures-per-email:
       capacity: 5
       period: 15m
+  # Xuất sơ đồ (B6, ADR-0008). mode: async (hàng đợi trên PostgreSQL, worker là tiến trình riêng chạy profile worker)
+  # hoặc sync (vẽ ngay trong request, cách làm trước B6, để đo so sánh). Ghi đè bằng DIAGRAMIO_EXPORT_MODE.
+  export:
+    mode: async
+    max-pending-per-requester: 5
+    max-attempts: 3
+    lease: 60s
+    retention: 24h
   auth:
     hashing:
       # Bulkhead BCrypt (B5): tối đa max-concurrent phép băm cùng lúc mỗi instance (0: một nửa số CPU, ít nhất 1), chờ

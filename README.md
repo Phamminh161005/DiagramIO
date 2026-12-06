@@ -296,6 +296,7 @@ Các cấu hình so sánh (mỗi cấu hình là một tag, cấu hình bật/t�
 | C3, C4x1, C4x3, C4x3h | `v2.4.1` | B4 sau ba sửa đổi phiên `b4` cho thấy cần; C4x3h: 3 instance, mỗi instance heap 2 GB | `b4r` |
 | C4x1, C5, C5n2 | `v2.5-b5` | B5: một instance sau Nginx, cờ B5 tắt (C4x1) so với giới hạn tần suất cộng bulkhead 1 (C5) hoặc 2 (C5n2) phép băm cùng lúc; W5 = W2 cộng bão đăng nhập | `b5` |
 | C6s, C6, C6w2 | `v2.6-b6` | B6: một instance sau Nginx, xuất đồng bộ trong request (C6s) so với hàng đợi và 1 (C6) hoặc 2 (C6w2) worker; W6 = W2 cộng 30 yêu cầu xuất PNG sơ đồ lớn, W6k: giết một worker giữa chừng | `b6` |
+| C6, C6i, C6w2i | `v2.6.1` | B6 đo lại: worker hạ ưu tiên bằng `nice 10` (C6) so với SCHED_IDLE, 1 (C6i) hoặc 2 (C6w2i) worker | `b6r` |
 
 Kết quả B1, B2 (phiên `b12`, Kaggle Intel Xeon 2,20 GHz, khác máy của phiên M0 nên C0 cũng khác; chỉ so trong cùng phiên), chi tiết ở [docs/pha-2/ket-qua.md](docs/pha-2/ket-qua.md):
 
@@ -339,6 +340,17 @@ Kết quả B5 (phiên `b5`, [ket-qua.md](docs/pha-2/ket-qua.md) mục 9), W2 40
 
 Bão đăng nhập không còn làm sụp hệ thống và dò mật khẩu bị chặn đúng thiết kế. Mức "p95 tăng không quá 20%" của QA-R1 chưa đạt: một trong ba CPU của máy đo dành cho băm mật khẩu nên p95 vẫn tăng gấp đôi, dù vẫn dưới SLO 100 ms. Khi không có bão, B5 không tốn gì đo được.
 
+Kết quả B6 (phiên `b6`, [ket-qua.md](docs/pha-2/ket-qua.md) mục 10), W2 400 req/s cộng 30 yêu cầu xuất PNG sơ đồ lớn trong 10 giây:
+
+| | Vẽ trong request (trước B6) | Hàng đợi, 1 worker | Hàng đợi, 2 worker |
+|---|---|---|---|
+| p95 các endpoint khác trước → trong đợt xuất | 11 → **238 ms** | 11 → **18 ms** | 12 → 25 ms |
+| Yêu cầu xuất có file | 20/30 (app hết heap, Nginx 504) | **30/30** | **30/30** |
+| Tới khi có file p50 / p95 | 27,6 / 29,3 s (yêu cầu có file) | 18,7 / 28,0 s | 19,6 / 27,0 s |
+| Job xong mỗi phút | – | 48 | 49 |
+
+Hàng đợi giữ được API và không mất job nào, kể cả khi worker bị `kill -9` giữa lúc vẽ. Mức "p95 tăng không quá 20%" của QA-P4 chưa đạt: worker vẽ trên chính các CPU của API, và hạ độ ưu tiên (`nice`) không tách được hai luồng hyper-thread của một nhân. Worker thứ hai trên cùng máy không xuất nhanh hơn mà làm API chậm thêm; khi chạy thật, worker nên có CPU riêng.
+
 Số đo pha 1 (Locust trên Kaggle, commit `ca41f27`) được giữ trong [docs/pha-1/kiem-thu-tai-locust.md](docs/pha-1/kiem-thu-tai-locust.md) để tham khảo. Không so trực tiếp với pha 2: Locust, app và CSDL dùng chung CPU, kịch bản 100% ghi trên CSDL gần rỗng. Cùng chuỗi request ở 10 người dùng, Locust chỉ đẩy được 330 req/s còn k6 đẩy được 1.503 req/s, tức là số pha 1 chủ yếu đo giới hạn của công cụ tạo tải.
 
 | Mức tải (pha 1) | Tổng RPS | p95 | p99 | Lỗi |
@@ -360,7 +372,7 @@ Kế hoạch chi tiết: [docs/ke-hoach-pha-2.md](docs/ke-hoach-pha-2.md).
 | Rà soát | Gia cố sau B3: giới hạn body, khởi động khi Redis chết, bộ nhớ cache, CI, image | Xong | [0005](docs/adr/0005-ra-soat-gia-co-sau-b3.md) |
 | B4 | Chạy nhiều instance sau Nginx, tắt máy êm, sẵn sàng khi một instance chết | Xong, đã đo: một instance chết chỉ mất 1 request, ổn định lại sau 1 giây; 3 chỗ sửa sau phiên đo, chỗ sửa Nginx đã kiểm lại ở phiên `b5` | [0006](docs/adr/0006-mo-rong-ngang-san-sang.md) |
 | B5 | Đăng nhập (BCrypt) chiếm hết CPU, không chống dò mật khẩu, refresh token bị đánh cắp vẫn dùng được | Xong, đã đo: bão đăng nhập không còn làm sụp hệ thống (p95 các endpoint khác 10,5 giây → 31 ms), chặn đúng sau 5 lần sai; mức tăng p95 ≤ 20% chưa đạt trên máy 3 CPU | [0007](docs/adr/0007-bao-ve-dang-nhap.md) |
-| B6 | Xuất PNG/SVG/PDF là việc nặng (hàng trăm ms tới vài giây CPU mỗi sơ đồ lớn), vẽ trong request làm chậm cả hệ thống | Xong, đã kiểm chứng (test, Docker); chờ số đo phiên `b6` | [0008](docs/adr/0008-xuat-so-do-bat-dong-bo.md) |
+| B6 | Xuất PNG/SVG/PDF là việc nặng (hàng trăm ms tới vài giây CPU mỗi sơ đồ lớn), vẽ trong request làm chậm cả hệ thống | Xong, đã đo: vẽ trong request làm app hết heap, p95 các endpoint khác lên 238 ms; hàng đợi giữ ở 18 ms, mọi job xong kể cả khi giết worker; mức tăng p95 ≤ 20% chưa đạt khi worker chung CPU với API | [0008](docs/adr/0008-xuat-so-do-bat-dong-bo.md) |
 | B7 | Lưu phiên bản hiệu quả (khử trùng lặp, nén) | Chưa làm | |
 | B8 | Cộng tác thời gian thực theo thao tác (tùy chọn) | Chưa làm | |
 

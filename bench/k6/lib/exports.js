@@ -32,9 +32,13 @@ export function exportScenario() {
   if (!ENABLED) {
     return null;
   }
+  // Lần lặp thứ i bắt đầu ở i × EXPORT_SPREAD / EXPORT_COUNT. Kịch bản dừng nửa khoảng trước EXPORT_SPREAD: để đủ
+  // EXPORT_SPREAD thì k6 có thể bắt đầu thêm một lần ở đúng cuối, lần đó không có VU rảnh (bản đồng bộ giữ cả 30 VU
+  // trong lúc vẽ) và bị đếm là iteration bị bỏ (phiên b6)
+  const interval = (EXPORT_SPREAD * 1000) / EXPORT_COUNT;
   return {
     executor: 'constant-arrival-rate', exec: 'exportBurst', rate: EXPORT_COUNT, timeUnit: `${EXPORT_SPREAD}s`,
-    startTime: `${WARMUP + EXPORT_AT}s`, duration: `${EXPORT_SPREAD}s`,
+    startTime: `${WARMUP + EXPORT_AT}s`, duration: `${Math.round(EXPORT_SPREAD * 1000 - interval / 2)}ms`,
     preAllocatedVUs: EXPORT_COUNT, maxVUs: EXPORT_COUNT, gracefulStop: `${EXPORT_TIMEOUT + 10}s`,
   };
 }
@@ -67,8 +71,7 @@ function outcomeOf(status) {
 
 /** Một yêu cầu xuất, từ lúc gửi tới lúc tải xong file. */
 export function exportOne(data) {
-  // constant-arrival-rate bắt đầu một lần lặp ngay ở đầu và có thể thêm một lần ở cuối khoảng EXPORT_SPREAD:
-  // chỉ EXPORT_COUNT lần đầu gửi yêu cầu, để số yêu cầu đúng bằng EXPORT_COUNT
+  // Phòng khi k6 vẫn bắt đầu thêm một lần lặp (xem exportScenario): chỉ EXPORT_COUNT lần đầu gửi yêu cầu
   if (exec.scenario.iterationInTest >= EXPORT_COUNT) {
     return;
   }

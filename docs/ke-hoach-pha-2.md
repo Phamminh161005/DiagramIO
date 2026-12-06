@@ -646,7 +646,8 @@ Báo cáo kết quả trình bày mọi bài toán theo cùng một khung: kịc
 
 **Should**
 - [x] B6: export đồng bộ và bất đồng bộ, hàng đợi PostgreSQL (`FOR UPDATE SKIP LOCKED`, hạn giữ việc, fencing token, thử lại rồi dead-letter, `LISTEN/NOTIFY` cộng hỏi định kỳ), worker là tiến trình riêng (profile `worker`), SVG, PNG, PDF, JSON, W6 và W6k ([ADR-0008](adr/0008-xuat-so-do-bat-dong-bo.md), tag `v2.6-b6`)
-  - [ ] Số đo trên Kaggle (phiên `b6`, [kết quả](pha-2/ket-qua.md) mục 10)
+  - [x] Số đo trên Kaggle (phiên `b6`, [kết quả](pha-2/ket-qua.md) mục 10): vẽ trong request làm app hết heap và p95 các endpoint khác lên 238 ms; hàng đợi giữ ở 18 ms, 30/30 job xong kể cả khi giết worker giữa chừng; mức tăng ≤ 20% của QA-P4 chưa đạt (+64%) vì worker chung CPU với API, chỉ hạ độ ưu tiên (`nice`) thì không đủ; worker thứ hai trên cùng máy không thêm năng lực
+  - [ ] Tùy chọn: đo lại với worker SCHED_IDLE thay cho `nice` (ma trận `b6r`, tag `v2.6.1`)
 - [ ] B7: khử trùng lặp, LZ4, đo dung lượng
 
 **Could**

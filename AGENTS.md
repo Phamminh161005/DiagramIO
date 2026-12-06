@@ -129,7 +129,7 @@
 - Access is `Permission.EXPORT` through `DiagramAccess` (view plus an identity for the diagram: an account or its own share link; anonymous visitors of a public diagram get 401), checked again on every read of a job (status, file). Keep the per-requester pending limit (429 with `Retry-After`).
 - The worker is the same jar with profile `worker` (`web-application-type: none`, cache `none`). Any new configuration that needs the web server or the servlet API must be `@ConditionalOnWebApplication`; `ExportWorkerProcessE2eTest` starts the worker profile.
 - Renderers live in `infrastructure/export`; the domain must not import `java.awt`, `javax.imageio`, PDFBox or the PostgreSQL driver (`ArchitectureTest`). Images are capped (`max-image-side`, `max-image-pixels`). The Docker image must keep `fontconfig` and a font (`ttf-dejavu`): without them Java2D cannot draw text.
-- On a shared host the bench runs workers with `nice` (`WORKER_NICE`) on the SUT CPUs: rendering uses only CPU the API leaves idle.
+- Give workers their own CPUs in a deployment (own host or a cpuset the API does not use). On the SUT CPUs a lower priority is not isolation: in the b6 session workers with `nice 10` still raised API p95 by 64% during an export burst (hyper-thread siblings, shared cache), and a second worker added no throughput. The bench lowers workers with `WORKER_SCHED` (`nice`, or `idle` for SCHED_IDLE, checked on the running process); do not claim the API is unaffected without a measurement.
 
 ## Implementation Practices
 

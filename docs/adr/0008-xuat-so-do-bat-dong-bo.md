@@ -1,6 +1,6 @@
 # ADR-0008: Xuất sơ đồ qua hàng đợi trên PostgreSQL và worker là tiến trình riêng (B6)
 
-- Trạng thái: Đã triển khai và kiểm chứng; chờ số liệu phiên `b6` trên Kaggle (mục Đo)
+- Trạng thái: Đã triển khai và đo (phiên `b6`, mục Đo): hàng đợi giữ được API và mọi job xong, kể cả khi worker chết; mức "p95 tăng không quá 20%" chưa đạt khi worker chạy chung CPU với API
 - Mốc: B6 trong [kế hoạch pha 2](../ke-hoach-pha-2.md)
 - Phạm vi: AGENTS.md của pha 1 để export PNG, SVG, PDF, JSON sang pha 2; B6 đưa export vào pha 2 đúng như kế hoạch, kèm bản đồng bộ chỉ để đo so sánh
 - Liên quan: [ADR-0002](0002-toi-uu-truy-cap-du-lieu.md) (chép `data` ngay trong CSDL), [ADR-0006](0006-mo-rong-ngang-san-sang.md) (nhiều instance, thứ tự tắt), [ADR-0007](0007-bao-ve-dang-nhap.md) (bulkhead, `Retry-After`), [ADR-0001](0001-phuong-phap-do.md) (phương pháp đo)
@@ -61,7 +61,7 @@ java -jar app.jar --spring.profiles.active=worker            # docker compose: d
 ```
 
 - `ExportWorker` (`SmartLifecycle`): mỗi luồng vẽ một job một lúc; tắt êm thì thôi lấy việc và chờ job đang vẽ xong (tối đa 30 giây), quá thì job được lấy lại khi hết hạn giữ việc.
-- Trên cùng một máy với API, worker chạy với độ ưu tiên thấp (`nice`): việc vẽ chỉ dùng CPU mà API không cần tới. Có máy riêng thì đặt worker ở đó; thêm worker là thêm tiến trình (hay luồng), không đụng tới API.
+- Worker nên có CPU riêng: máy riêng, hoặc các CPU mà API không dùng (cpuset của container). Chạy chung CPU với API và chỉ hạ độ ưu tiên (`nice`) thì chưa đủ: ở phiên `b6`, p95 của API vẫn tăng 64% trong đợt xuất (mục Đo). Thêm worker là thêm tiến trình (hay luồng), không đụng tới API.
 - Domain: cổng `ExportJobRepository` và `DiagramRenderer`, `ExportService` (phía API) và `ExportProcessor` (phía worker) là Java thuần. Infrastructure: `JdbcExportJobRepository` (SQL viết tay, bảng không có entity JPA), `FormatRenderer`. `ArchitectureTest` cấm domain dùng `java.awt`, `javax.imageio`, PDFBox và driver PostgreSQL.
 
 ### 4. Vẽ
@@ -92,7 +92,7 @@ java -jar app.jar --spring.profiles.active=worker            # docker compose: d
 - **Cần thêm một tiến trình** khi chạy thật (`docker compose up` có dịch vụ `worker`). Không có worker thì job ở lại `queued`; client thấy trạng thái và có thể chờ.
 - **Client phải hỏi trạng thái**: thêm 1–2 request mỗi lần xuất (theo `Retry-After`). Đổi lại request tạo job trả ngay, không phụ thuộc thời gian vẽ.
 - **CSDL giữ file tới 24 giờ**: mỗi job chép `data` (tới 2 MB) và giữ file kết quả; giới hạn số job đang chờ mỗi người chặn việc làm đầy, dọn định kỳ giải phóng chỗ (autovacuum lấy lại).
-- **Worker trên cùng máy chỉ được phần CPU còn thừa**: lúc API bận, job chờ lâu hơn; đó là chủ ý (API ưu tiên). Muốn job xong nhanh lúc tải cao thì cho worker máy riêng.
+- **Worker trên cùng máy vẫn làm API chậm đi**: hạ độ ưu tiên chỉ chia phần CPU, không tách được hai luồng hyper-thread của một nhân hay cache dùng chung (phiên `b6`: p95 +64% với 1 worker, +100% với 2). Thêm worker trên cùng máy không xuất nhanh hơn (48 so với 49 job mỗi phút) mà làm API chậm thêm. Job xong chậm hơn lúc tải cao là chủ ý (hàng đợi san tải); muốn cả API lẫn job nhanh thì cho worker CPU hay máy riêng.
 - Job bị lấy lại sau khi worker chết xong muộn ít nhất bằng hạn giữ việc (60 giây). Hạn ngắn hơn thì lấy lại sớm hơn nhưng một lần vẽ quá hạn sẽ bị vẽ lại song song (kết quả vẫn đúng nhờ fencing token).
 - Bộ đo: kịch bản W6 (`bench/k6/lib/exports.js`), worker trong `bench/kaggle/env.sh` (`--workers`), ma trận `b6`, cột W6 trong báo cáo; `export_jobs.csv` cho thời gian chờ và thời gian vẽ của từng job theo đồng hồ của CSDL.
 
@@ -105,14 +105,22 @@ java -jar app.jar --spring.profiles.active=worker            # docker compose: d
 
 ## Đo (phiên `b6`)
 
-Ma trận `b6` (`bench/kaggle/run_matrix.sh b6`), một instance sau Nginx, W6 = W2 400 req/s cộng 30 yêu cầu xuất PNG sơ đồ cỡ L rải trong 10 giây từ giây 60 của pha đo:
+Phiên [`20261205-132054-b6`](../../bench/results/20261205-132054-b6/report.md) (ma trận `b6`), Kaggle 4 vCPU, một instance sau Nginx, W6 = W2 400 req/s cộng 30 yêu cầu xuất PNG sơ đồ cỡ L rải trong 10 giây từ giây 60 của pha đo; worker chạy với `nice 10` trên cùng 3 CPU của hệ thống được đo. Chi tiết: [ket-qua.md](../pha-2/ket-qua.md) mục 10.
 
-| Cấu hình | Cách xuất | Worker |
-|---|---|---|
-| C6s | đồng bộ, vẽ trong request | không có |
-| C6 | hàng đợi | 1 tiến trình, `nice 10` |
-| C6w2 | hàng đợi | 2 tiến trình, `nice 10`; thêm W6k: `kill -9` worker 1 giữa đợt xuất |
+| Cấu hình | p95 các endpoint khác trước → trong đợt xuất | Có file | Tới khi có file p50 / p95 | Job mỗi phút |
+|---|---|---|---|---|
+| C6s: đồng bộ, vẽ trong request | 11,4 → **238 ms** (+2.040%) | **20/30**: app hết heap (`OutOfMemoryError`), Nginx 504 sau 30 giây | 27,6 / 29,3 s (yêu cầu có file) | – |
+| C6: hàng đợi, 1 worker | 11,0 → **17,9 ms** (+64%) | **30/30** | 18,7 / 28,0 s | 48 |
+| C6w2: hàng đợi, 2 worker | 12,2 → 24,5 ms (+100%) | **30/30** | 19,6 / 27,0 s | 49 |
+| C6w2, W6k: giết worker 1 giữa đợt | 12,0 → 19,2 ms (+63%) | **30/30**, job của worker chết được lấy lại sau hạn giữ việc | 20,5 / 29,5 s (max 62 s) | – |
 
-So: p95 các endpoint khác trước / trong / sau đợt xuất và số luồng Tomcat bận (QA-P4: tăng không quá 20%, 100% job xong); thời gian từ lúc yêu cầu tới lúc có file (p50, p95); thời gian chờ hàng đợi và thời gian vẽ; số job mỗi phút với 1 và 2 worker; W6k không mất job nào.
+- **Quyết định đúng ở những điểm chính**: vẽ trong request làm 30 lần vẽ chạy cùng lúc trong app, vượt 2 GB heap và kéo cả API xuống; hàng đợi giữ API ở mức chậm hơn chút, không lỗi, và mọi yêu cầu xuất có file. Lease cộng fencing token làm đúng việc khi worker bị `kill -9`.
+- **QA-P4 đạt một phần**: 100% job xong, nhưng p95 tăng 64% thay vì tối đa 20%. Nguyên nhân là tranh CPU trên cùng máy: p95 cao hơn đúng trong lúc worker vẽ rồi về ngay khi hàng đợi rút hết; không phải GC của app hay kết nối CSDL.
+- **Competing consumers cần CPU riêng**: worker thứ hai không thêm năng lực (49 so với 48 job mỗi phút, mỗi lần vẽ lâu gấp đôi) mà làm API chậm hơn.
 
-Kết quả: chờ phiên `b6` trên Kaggle ([ket-qua.md](../pha-2/ket-qua.md) mục 10).
+Hướng tiếp, theo thứ tự dễ làm:
+1. **SCHED_IDLE thay cho `nice`** (`chrt --idle`): tiến trình thường thức dậy thì giành CPU ngay, CPU chỉ chạy worker được tính là rảnh. Không chữa được phần hyper-thread và cache, nhưng bỏ được phần chờ worker chạy hết lượt. Bộ đo có sẵn (`WORKER_SCHED=idle`, ma trận `b6r`).
+2. **CPU riêng cho worker** (máy riêng, cpuset): cách tách thật, đổi lại phải có thêm CPU.
+3. **Bớt việc mỗi lần vẽ**: trần ảnh nhỏ hơn (`max-image-pixels`), mức nén PNG thấp hơn.
+4. **`Retry-After` theo vị trí trong hàng đợi** thay vì luôn 1 giây: bớt khoảng 14 lần hỏi mỗi giây của đợt xuất.
+5. **File ở object storage**, tải bằng URL ký sẵn, khi file lớn hơn hay số lần tải nhiều: app không phải đọc 1-2 MB `bytea` cho mỗi lần tải.

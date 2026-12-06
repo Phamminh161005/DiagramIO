@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 đã đo (phiên `b4`, mục 8); chỗ sửa Nginx rút ra từ phiên đó đã kiểm lại ở phiên `b5`. B5 đã đo (phiên `b5`, mục 9). B6 đã làm và kiểm chứng, chờ phiên `b6` (mục 10) |
-| Phiên đo | [`20261126-144513-b12`](../../bench/results/20261126-144513-b12/report.md), Kaggle CPU, 26-27/11/2026; [`20261127-152353-b3`](../../bench/results/20261127-152353-b3/report.md), Kaggle CPU, 27/11/2026; [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md), Kaggle CPU, 28/11/2026; [`20261201-131556-b5`](../../bench/results/20261201-131556-b5/report.md), Kaggle CPU, 01/12/2026 |
+| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 đã đo (phiên `b4`, mục 8); chỗ sửa Nginx rút ra từ phiên đó đã kiểm lại ở phiên `b5`. B5 đã đo (phiên `b5`, mục 9). B6 đã đo (phiên `b6`, mục 10) |
+| Phiên đo | [`20261126-144513-b12`](../../bench/results/20261126-144513-b12/report.md), Kaggle CPU, 26-27/11/2026; [`20261127-152353-b3`](../../bench/results/20261127-152353-b3/report.md), Kaggle CPU, 27/11/2026; [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md), Kaggle CPU, 28/11/2026; [`20261201-131556-b5`](../../bench/results/20261201-131556-b5/report.md), Kaggle CPU, 01/12/2026; [`20261205-132054-b6`](../../bench/results/20261205-132054-b6/report.md), Kaggle CPU, 05/12/2026 |
 | Phương pháp | [ADR-0001](../adr/0001-phuong-phap-do.md); cách chạy lại: [bench/README.md](../../bench/README.md) |
 | Quyết định liên quan | [ADR-0002](../adr/0002-toi-uu-truy-cap-du-lieu.md) (B1), [ADR-0003](../adr/0003-cache-hai-tang-etag.md) (B2), [ADR-0004](../adr/0004-cache-token-chia-se.md) (B3), [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md) (B4), [ADR-0007](../adr/0007-bao-ve-dang-nhap.md) (B5), [ADR-0008](../adr/0008-xuat-so-do-bat-dong-bo.md) (B6) |
 | Mốc so sánh | [Đánh giá hiện trạng](danh-gia-hien-trang.md) (C0, phiên M0) |
@@ -24,6 +24,7 @@
 
   Chỗ sửa thứ nhất đã được kiểm lại ở phiên `b5` (mục 9.5): không còn body nào ra file tạm, p99 sau Nginx từ 54 xuống 35-44 ms.
 - **B5 (bảo vệ phần đăng nhập): hết sụp đổ, nhưng chưa đạt mức "tăng không quá 20%"** (mục 9). Một cơn bão 100 lần đăng nhập mỗi giây trong 60 giây làm hệ thống không có B5 sụp hẳn: p95 của các endpoint khác từ 15 ms lên 10,5 **giây**, 20 nghìn request không gửi được, 0,5% lỗi, 20-30 giây sau bão mới hồi lại. Có B5 (bulkhead 1 phép băm), p95 chỉ từ 16 lên 31 ms, không lỗi, hồi ngay khi bão tan. Mỗi tài khoản bị dò chịu đúng 5 lần sai, 94% lượt dò từ ít địa chỉ bị chặn trước khi băm. Cái giá: chỉ 21% lượt đăng nhập thật thành công trong bão, còn lại nhận 503 kèm `Retry-After`. Bulkhead 2 cho đăng nhập thật qua nhiều hơn (35%) nhưng p95 các endpoint khác lên 45 ms, nên mặc định giữ 1 trên máy 3 CPU. Khi không có bão, B5 không tốn gì đo được.
+- **B6 (xuất sơ đồ qua hàng đợi): API không còn sụp vì một đợt xuất, mọi yêu cầu có file, nhưng p95 vẫn tăng 64%** (mục 10). 30 yêu cầu xuất PNG sơ đồ lớn trong 10 giây, vẽ ngay trong request, làm 30 lần vẽ chạy cùng lúc trong app: app hết heap 2 GB, p95 của các endpoint khác từ 11 lên 238 ms, một phần ba yêu cầu xuất không có file (500, 504). Qua hàng đợi với một worker riêng, p95 chỉ từ 11 lên 18 ms, không lỗi, 30/30 có file sau 19 giây (p50), và giết worker giữa chừng thì job được làm lại, không mất job nào. Mức "tăng không quá 20%" chưa đạt vì worker vẽ trên chính các CPU của API: `nice` chia phần CPU nhưng không tách được hai luồng hyper-thread của một nhân. Worker thứ hai trên cùng máy không xuất nhanh hơn mà làm API chậm thêm.
 
 ## 2. Phiên đo
 
@@ -162,6 +163,7 @@ W1 gần như toàn là ghi, nên cache L1 không giúp được (chênh lệch 
 | QA-P2 | W3: SQL mỗi request giảm ≥ 50%, p95 giảm | C1: SQL −31% (2,19 → 1,52); khối CSDL −84%; p95 156 → 97 ms (lần lặp C0 không quá tải). C2: SQL −58% so với C0 | **Đạt một phần với riêng B1** (số câu lệnh giảm 31%, lượng dữ liệu giảm 84%); B1 cộng B2 đạt |
 | QA-P3 | Danh sách, tìm kiếm p95 ≤ 50 ms, không đọc `data` | W2 400 req/s, C1: 7,6 / 25,7 / 15,0 ms; kế hoạch là quét index, không chạm `data` | **Đạt** |
 | QA-R1 | W5 (bão đăng nhập): p95 các endpoint khác tăng ≤ 20%; chặn sau 5 lần sai mỗi email | C5: đúng 5 lần sai được kiểm tra mỗi tài khoản; p95 16 → 31 ms (+106%), không lỗi. Không có B5: p95 15 ms → 10,5 s, 0,5% lỗi | **Đạt một phần**: chặn đúng 5 lần; p95 tăng gấp đôi thay vì sụp đổ, chưa tới mức 20% (mục 9.2) |
+| QA-P4 | W6 (30 yêu cầu xuất PNG sơ đồ lớn trong 10 giây): p95 các endpoint khác tăng ≤ 20%, 100% job xong | C6 (hàng đợi, 1 worker): p95 11,0 → 17,9 ms (+64%), 30/30 có file, kể cả khi giết worker giữa chừng. Đồng bộ (C6s): +2.040%, 20/30 có file, app hết heap | **Đạt một phần**: mọi job xong, API không sụp; p95 tăng 64% vì worker chung CPU với API (mục 10.5) |
 | QA-M1 | Domain không import thư viện mới; `ArchitectureTest` xanh | Xanh ở mọi commit | **Đạt** |
 
 Số câu lệnh của W3 chỉ giảm 31% ở B1 vì mỗi lần mở sơ đồ vẫn cần một câu đọc nội dung. B1 bỏ các lần đọc thừa và lượng dữ liệu đi kèm, không bỏ được chính lần đọc đó; việc đó thuộc về B2 (cache), và cộng cả hai thì số câu lệnh giảm 58%.
@@ -429,23 +431,77 @@ C4x1 của phiên này trùng cấu hình C4x1 của `b4` (một instance sau Ng
 
 Bậc 40 ms của PUT qua Nginx đã biến mất; p99 sau Nginx về ngang app nghe thẳng. Hai phiên khác ngày nhưng cùng loại máy, nên so mức độ là hợp lý; con số chính xác chỉ so trong một phiên.
 
-## 10. B6: xuất sơ đồ qua hàng đợi (chờ phiên `b6`)
+## 10. B6: xuất sơ đồ qua hàng đợi (phiên `b6`)
 
-B6 đưa xuất PNG, SVG, PDF, JSON vào pha 2 bằng hàng đợi trên PostgreSQL và worker là tiến trình riêng ([ADR-0008](../adr/0008-xuat-so-do-bat-dong-bo.md)). Phần đúng đắn đã kiểm chứng bằng test (đơn vị, PostgreSQL thật, E2E với worker trong cùng tiến trình và worker là tiến trình riêng) và bằng ảnh Docker thật. Phần hiệu năng chờ phiên `b6` trên Kaggle (`run_matrix.sh b6`, tag `v2.6-b6`):
+### 10.1 Phiên đo
 
-| Cấu hình | Cách xuất | Worker |
-|---|---|---|
-| C6s | đồng bộ, vẽ trong request (cách làm khi chưa có hàng đợi) | không có |
-| C6 | hàng đợi | 1 tiến trình, `nice 10`, cùng 3 CPU của hệ thống được đo |
-| C6w2 | hàng đợi | 2 tiến trình; thêm W6k: `kill -9` worker 1 giữa đợt xuất |
+Phiên [`20261205-132054-b6`](../../bench/results/20261205-132054-b6/report.md), Kaggle CPU, 05/12/2026, cùng loại máy với các phiên trước (Intel Xeon 2,20 GHz, 4 vCPU, steal dưới 0,05%). Tag `v2.6-b6` (commit `dd84ae8`), 8 lần chạy trong khoảng 1,1 giờ. Ba cấu hình, đều là một instance sau Nginx, cache `two-level`, heap 2 GB:
+- C6s: xuất đồng bộ, vẽ ngay trong request (`diagramio.export.mode=sync`), tức là cách làm khi chưa có hàng đợi;
+- C6: hàng đợi, 1 worker;
+- C6w2: hàng đợi, 2 worker (competing consumers).
 
-W6 là W2 400 req/s cộng 30 yêu cầu xuất PNG sơ đồ cỡ L (0,5-1,5 MB) rải trong 10 giây từ giây 60 của pha đo. Câu hỏi phiên đo phải trả lời:
+Worker là tiến trình riêng (cùng jar, profile `worker`, heap 1 GB, 1 luồng vẽ), chạy trên cùng 3 CPU của hệ thống được đo với `nice 10`. W6 là W2 400 req/s cộng 30 yêu cầu xuất PNG sơ đồ cỡ L (trung vị 1,07 MB JSON, file PNG trung vị 1,3 MB) rải trong 10 giây từ giây 60 của pha đo; mỗi yêu cầu là một sơ đồ khác nhau do chính chủ xuất. W6k (chỉ ở C6w2) giết worker 1 bằng `kill -9` 5 giây sau khi đợt xuất bắt đầu. Cửa sổ "trong" kéo 60 giây để gồm cả lúc worker còn vẽ. Mỗi phép đo 2 lần.
 
-- QA-P4: p95 của các endpoint khác trong đợt xuất tăng không quá 20% so với trước đợt xuất, và 100% yêu cầu xuất có file. Dự kiến C6s không đạt (luồng Tomcat vẽ ảnh, tranh 3 CPU với request), C6 và C6w2 đạt.
-- Thời gian từ lúc yêu cầu tới lúc có file (p50, p95), thời gian chờ hàng đợi và thời gian vẽ; số job mỗi phút với 1 và 2 worker. Trên một máy, worker chỉ có phần CPU mà API để thừa, nên job xong chậm hơn bản đồng bộ là cái giá có chủ đích.
-- W6k: không job nào mất; job của worker bị giết được worker còn lại lấy lại sau hạn giữ việc (60 giây).
+Kiểm tra tính hợp lệ của bản báo cáo sinh trên Kaggle cảnh báo "1 yêu cầu xuất không gửi được (thiếu VU)" ở cả hai lần chạy của C6s. Đây là cảnh báo sai: cả 30 yêu cầu đều đã gửi; lần lặp bị bỏ là lần thứ 31 mà k6 bắt đầu ở đúng cuối 10 giây (lần đó không gửi gì) trong lúc cả 30 VU còn chờ vẽ. Báo cáo đã sinh lại sau khi sửa `report.py` (so số yêu cầu đã gửi với số dự định) và `exports.js` (kịch bản dừng trước lần lặp thừa); các con số khác không đổi.
 
-Số đo trên máy dev trước phiên `b6` (một luồng, JIT đã ấm, sơ đồ sinh bằng `bench/seed/gen.py`): PNG của sơ đồ 0,5-1,5 MB mất 0,6-0,9 giây và tới 85 MB heap mỗi lần vẽ; PDF tương tự; SVG 17-75 ms; JSON vài ms.
+### 10.2 Các endpoint khác trong đợt xuất (QA-P4)
+
+p95 của W2 (không tính request của đợt xuất), trung vị hai lần lặp, khoảng min-max trong ngoặc. "Theo ô" là trung vị p95 của các ô 10 giây, ít nhạy với một đỉnh ngắn.
+
+| Cấu hình | p95 trước | p95 trong đợt xuất | p95 sau | Tăng (theo ô) | Request W2 không gửi được | Có file | CPU bận trước → trong |
+|---|---|---|---|---|---|---|---|
+| C6s (đồng bộ) | 11,4 ms | **238,3 ms** (131,9-344,7) | 10,8 ms | +2.040% (+1.054%) | 174 (73-274) | **20/30** (17-24) | 38% → 80% |
+| C6 (1 worker) | 11,0 ms | **17,9 ms** (17,3-18,5) | 10,8 ms | +64% (+69%) | 0 | **30/30** | 38% → 64% |
+| C6w2 (2 worker) | 12,2 ms | **24,5 ms** (20,4-28,6) | 9,9 ms | +100% (+107%) | 162 (76-248) | **30/30** | 39% → 74% |
+| C6w2, W6k | 12,0 ms | 19,2 ms (17,6-20,7) | 12,8 ms | +63% (+55%) | 0 | **30/30** | 40% → 67% |
+
+![W6: p95 của W2 theo từng 10 giây](../../bench/results/20261205-132054-b6/charts/exports_w6.png)
+
+- **Hàng đợi giữ được API.** p95 trong đợt xuất 17,9 ms thay vì 238 ms (nhỏ hơn 13 lần), không lỗi, không request nào của W2 phải bỏ, luồng Tomcat bận tối đa 4 thay vì 58, và mọi yêu cầu xuất đều có file. Hết đợt xuất thì p95 về ngay mức cũ.
+- **Mức "tăng không quá 20%" chưa đạt**: +64% với 1 worker, +100% với 2 worker. Nguyên nhân ở mục 10.5: worker vẽ trên chính các CPU mà API dùng.
+- **Thêm worker làm API chậm hơn mà không xuất nhanh hơn** (mục 10.4).
+
+### 10.3 Bản đồng bộ: 30 lần vẽ cùng lúc trong app
+
+Mỗi yêu cầu xuất giữ một luồng Tomcat suốt lúc vẽ, nên cả 30 lần vẽ chạy cùng lúc trong app (luồng Tomcat bận tối đa 46-71). Mỗi lần vẽ cần tới khoảng 85 MB heap (ảnh 16,7 Mpx cộng bộ đệm PNG), 30 lần là hơn 2 GB heap của app:
+- **App hết heap**: `OutOfMemoryError: Java heap space` ở 1 và 4 lần vẽ (trả 500 nếu Nginx còn chờ), G1 phải dọn khẩn cấp (evacuation failure ở cả hai lần lặp, một lần Full GC 230 ms). Lần lặp 1 còn có 6 lệnh Redis hết thời gian chờ, nên app tắt L2 của cache sơ đồ.
+- **Nginx bỏ cuộc sau 30 giây** (`proxy_read_timeout`): 5 và 9 yêu cầu nhận 504. App vẫn vẽ tiếp những ảnh đó, vẽ xong mới thấy kết nối đã đóng (`Broken pipe`): toàn bộ công vẽ bị bỏ.
+- **Người được file cũng chờ lâu hơn bản hàng đợi**: 27,6 giây (p50) so với 18,7 giây, vì 30 lần vẽ chia nhau CPU và cùng chịu GC.
+- **Cả hệ thống chậm theo**: CPU app từ 0,53 lên 1,85 nhân, CPU bận 80%, tối đa 29 request chờ kết nối CSDL, p95 của W2 238 ms và k6 bỏ 73-274 request vì hết VU.
+
+Bộ đo chạy app không có `-XX:+ExitOnOutOfMemoryError`. Image Docker của dự án có cờ đó, nên khi chạy thật thì lần hết heap đầu tiên sẽ làm instance thoát hẳn, mọi request đang chạy trên nó đều lỗi.
+
+### 10.4 Yêu cầu xuất: thời gian tới khi có file, hàng đợi, worker
+
+| Cấu hình | Tới khi có file p50 / p95 | Chờ hàng đợi p50 / max | Vẽ p50 / max | Job mỗi phút | CPU worker tb / max | Lần hỏi trạng thái mỗi yêu cầu |
+|---|---|---|---|---|---|---|
+| C6 (1 worker) | 18,7 / 28,0 s | 16,5 / 27,4 s | 1,05 / 2,96 s | 48 | 0,65 / 1,23 nhân | 17,4 |
+| C6w2 (2 worker) | 19,6 / 27,0 s | 16,0 / 25,5 s | 2,03 / 5,94 s | 49 | 0,89 / 1,61 nhân | 18,1 |
+| C6w2, W6k | 20,5 / 29,5 s (max 62,0) | 18,6 / 60,5 s | 1,10 / 5,12 s | 29 | 0,67 / 1,21 nhân | 20,2 |
+
+- **Hàng đợi san tải đúng thiết kế.** Yêu cầu đến với tốc độ 180 job mỗi phút trong 10 giây, worker vẽ được khoảng 48 job mỗi phút, nên hàng đợi dài ra rồi rút hết khoảng 27-29 giây sau yêu cầu cuối cùng. Request tạo job trả 202 sau 45 ms (p95).
+- **Worker thứ hai không thêm năng lực trên máy này**: 49 so với 48 job mỗi phút, còn mỗi lần vẽ lâu gấp đôi (2,03 so với 1,05 giây). Hai worker tranh nhau cùng phần CPU mà API để lại, và tranh luôn với API: p95 của W2 tăng 100% thay vì 64%, k6 phải bỏ 76-248 request. Competing consumers chỉ có ích khi mỗi worker có CPU riêng; ở đây một worker là đủ.
+- Hỏi trạng thái theo `Retry-After: 1` nên mỗi yêu cầu hỏi khoảng 17-20 lần: khoảng 500 lần hỏi trong khoảng 35 giây, thêm chừng 14 request mỗi giây (3-4% so với 400 req/s của W2), mỗi lần 2 câu `SELECT`.
+
+### 10.5 Vì sao bản hàng đợi vẫn làm p95 tăng 64%
+
+- **p95 tăng đúng trong lúc worker vẽ.** Xem từng giây trong log Nginx (lần lặp 1 của C6w2): p95 của mỗi giây là 6-10 ms trước đợt xuất, 14-17 ms ở gần như mọi giây từ giây 63 tới giây 97 (thêm một đỉnh 122 ms ở giây 93), rồi về 6-10 ms ngay giây sau khi job cuối cùng xong (giây 97,6). Không có hàng chờ dồn lại hay đuôi kéo dài sau đợt xuất, chỉ có một mức nền cao hơn trong lúc vẽ.
+- **Không phải GC của app, không phải kết nối CSDL.** Tổng thời gian GC dừng app trong 60 giây của đợt xuất không cao hơn 60 giây trước đó một cách nhất quán (C6: 490 so với 133 ms ở lần lặp 1, 157 so với 357 ms ở lần lặp 2). Không request nào phải chờ kết nối CSDL.
+- **Là tranh CPU.** Worker dùng trung bình 0,65 nhân, lúc vẽ tới 1,23 nhân (luồng vẽ cộng các luồng GC). CPU bận tăng từ 38% lên 64% (1 worker) và 74% (2 worker). Ba CPU của hệ thống được đo thực ra là hai luồng hyper-thread của nhân 0 cộng một luồng của nhân 1 (luồng còn lại của nhân 1 chạy k6). Vì vậy:
+  - Worker vẽ trên một luồng hyper-thread thì luồng kia của cùng nhân chạy chậm đi, dù ở đó là request của API.
+  - `nice 10` chỉ làm worker nhận phần nhỏ hơn khi cùng chờ một CPU. Một request của API vừa thức dậy vẫn có thể phải chờ worker chạy hết lượt hiện tại trên CPU đó.
+  - Cache L3 và băng thông bộ nhớ là của chung: một ảnh 16,7 Mpx là 64 MB điểm ảnh.
+- **Tách tiến trình giới hạn được bộ nhớ và lỗi, chưa giới hạn được CPU.** Worker có heap riêng nên không còn lần hết heap nào; worker chết thì job được làm lại, API không biết gì. Nhưng khi worker và API chung CPU, `nice` không đủ để API không bị ảnh hưởng. Kế hoạch dự kiến "CPU hoặc độ ưu tiên riêng (`taskset`, `nice`)"; số đo cho thấy chỉ độ ưu tiên thì không đủ. Máy đo có 4 vCPU, nên muốn cho worker CPU riêng thì phải bớt CPU của API, và phép so với bản đồng bộ không còn công bằng. Khi chạy thật, worker nên ở máy riêng, hoặc ít nhất ở các CPU mà API không dùng (cpuset của container).
+
+### 10.6 Worker chết giữa đợt xuất (W6k)
+
+Ở cả hai lần lặp, worker 1 bị `kill -9` ở giây 64,5 và 65,0 của pha đo, đúng lúc đang vẽ. Job của nó ở lại trạng thái `running` tới hết hạn giữ việc (60 giây), rồi worker 2 lấy lại và vẽ xong ở lần thử thứ 2. **30/30 job xong, không job nào mất hay bị vẽ trùng.** Yêu cầu bị ảnh hưởng chờ 62 giây, đúng bằng hạn giữ việc cộng một lần vẽ. Các job còn lại do worker 2 vẽ một mình, nên phần sau của đợt xuất giống C6 (p95 +63% so với +64%).
+
+### 10.7 Đo lại với SCHED_IDLE (ma trận `b6r`, tùy chọn)
+
+SCHED_IDLE là lớp lập lịch của Linux cho việc chỉ chạy khi CPU rảnh. Khác `nice`, tiến trình thường thức dậy thì giành CPU ngay khỏi tiến trình SCHED_IDLE, và một CPU chỉ đang chạy tiến trình SCHED_IDLE được tính là CPU rảnh khi kernel chọn chỗ cho tiến trình thường. Nó không chữa được phần hyper-thread và cache của mục 10.5, nhưng bỏ được phần "request phải chờ worker chạy hết lượt". Bộ đo đã có lựa chọn này (`WORKER_SCHED=idle`, `chrt --idle 0`, kiểm tra lại trên tiến trình thật sau khi khởi động). Ma trận `b6r` đo C6 (1 worker `nice 10`, làm mốc trong cùng phiên), C6i (1 worker SCHED_IDLE) và C6w2i (2 worker SCHED_IDLE) với cùng W6, mỗi phép đo 2 lần, khoảng 1 giờ.
+
+Đã chạy thử `b6r` trên máy dev (Docker trên Windows, dữ liệu scale 0,02, pha đo 150 giây). Đường SCHED_IDLE chạy đúng: cả 4 tiến trình worker được kiểm tra là SCHED_IDLE, mỗi lần chạy gửi đúng 30 yêu cầu xuất và cả 30 có file. Số đo thì dao động quá rộng để kết luận (p95 trong đợt xuất tăng +15% đến +100% với C6, +5% đến +38% với C6i, giữa hai lần lặp), vì máy dev còn chạy Windows bên dưới. Cần phiên Kaggle để có số so được.
 
 ## 11. Giới hạn
 
@@ -453,12 +509,14 @@ Số đo trên máy dev trước phiên `b6` (một luồng, JIT đã ấm, sơ 
 - Số của C3, và một phần của C2, ở phiên `b12` chịu ảnh hưởng của lỗi ở mục 6.1 và warm-up ngắn ở mục 6.2. Mục 7.2 có số đo lại.
 - Kết luận chỉ đúng trên một máy 4 vCPU, nơi app, PostgreSQL và Redis dùng chung 3 CPU. Ở đó Redis cạnh tranh CPU với chính app. Trên máy riêng cho Redis, chi phí của C3 sẽ khác.
 - W5 chạy một instance: bulkhead giới hạn một JVM, nên trên một máy nhiều instance thì trần nhân lên. Cơn bão là tổng hợp (ba loại client với tỉ lệ cố định); tỉ lệ khác cho số khác, nhưng cơ chế (ai bị 429, ai bị 503, CPU dành cho băm) không đổi.
+- W6 đặt worker trên cùng 3 CPU với API, là trường hợp xấu nhất cho QA-P4; máy đo không có CPU nào để dành riêng cho worker mà không bớt của API. Bộ đo chạy app không có `-XX:+ExitOnOutOfMemoryError` (image Docker có), nên ở bản đồng bộ app hết heap mà vẫn sống; khi chạy thật nó sẽ thoát.
 - SLO p95 ≤ 100 ms không hợp với W3 (PUT 1 MB đã gần 150 ms). Báo cáo dùng thêm "phục vụ kịp tới" cho W3.
 - Máy ảo Kaggle có thể bị chiếm CPU giữa phiên (steal tới 10,6% trong phiên `b3`). Kiểm tra tính hợp lệ chỉ cảnh báo khi steal trung bình cả pha đo vượt 5%, nên những đợt ngắn vẫn lọt qua. Khi một chênh lệch nhỏ (dưới 10%) quan trọng, cần xem CPU k6 cho mỗi request như một tiến trình đối chứng (mục 7.3).
 
 ## 12. Việc tiếp theo
 
-1. Chạy phiên `b6` trên Kaggle và ghi kết quả của B6 vào mục 10.
-2. Lượt đo cuối của pha 2 (C0 so với C-final) có thêm số cho chỗ sửa 2, 3 của B4 (mục 8.5).
-3. Tùy chọn cho B5 (mục 9.2): giới hạn tốc độ băm mật khẩu thay cho số phép băm cùng lúc, nếu cần giữ các endpoint khác trong mức +20% khi có bão.
-4. Tùy chọn: ma trận `tune` (pool Hikari 20, virtual threads). Phiên `b3` cho thấy pool 10 thừa ở 400 req/s: trung bình 0,7-1,0 kết nối đang dùng, không request nào phải chờ. Vì vậy B4 dùng tổng 12 kết nối chia đều cho các instance (12, 6, 4).
+1. Tùy chọn cho B6 (mục 10.7): ma trận `b6r` (tag `v2.6.1`, khoảng 1 giờ) đo worker SCHED_IDLE so với `nice 10`, để biết riêng lập lịch thì kéo p95 về được bao nhiêu trên cùng CPU.
+2. B7 (lưu phiên bản hiệu quả: khử trùng lặp theo hash nội dung, nén; QA-ST1), phần tiếp theo của kế hoạch.
+3. Lượt đo cuối của pha 2 (C0 so với C-final) có thêm số cho chỗ sửa 2, 3 của B4 (mục 8.5).
+4. Tùy chọn cho B5 (mục 9.2): giới hạn tốc độ băm mật khẩu thay cho số phép băm cùng lúc, nếu cần giữ các endpoint khác trong mức +20% khi có bão.
+5. Tùy chọn: ma trận `tune` (pool Hikari 20, virtual threads). Phiên `b3` cho thấy pool 10 thừa ở 400 req/s: trung bình 0,7-1,0 kết nối đang dùng, không request nào phải chờ. Vì vậy B4 dùng tổng 12 kết nối chia đều cho các instance (12, 6, 4).

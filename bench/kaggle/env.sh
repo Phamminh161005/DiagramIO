@@ -362,18 +362,33 @@ stop_lb() {
 }
 
 # ---- Worker xuất sơ đồ (B6, docs/adr/0008-xuat-so-do-bat-dong-bo.md): cùng jar với app, profile worker, không có web
-# server. Chạy trên CPU của hệ thống được đo như app nhưng với độ ưu tiên thấp hơn (nice): việc vẽ chỉ dùng CPU mà API
-# không cần tới, đúng ý "bulkhead ở mức tiến trình" của kế hoạch. Heap riêng, nhỏ hơn app.
+# server. Chạy trên CPU của hệ thống được đo như app nhưng với độ ưu tiên thấp hơn (WORKER_SCHED): ý định là việc vẽ chỉ
+# dùng CPU mà API không cần tới ("bulkhead ở mức tiến trình" của kế hoạch). Trên cùng CPU thì không tách hẳn được: hai
+# luồng hyper-thread của một nhân, cache và bộ nhớ vẫn dùng chung (phiên b6). Heap riêng, nhỏ hơn app.
 WORKER_JVM_OPTS="${WORKER_JVM_OPTS:--Xms512m -Xmx1g -XX:+UseG1GC}"
 WORKER_NICE="${WORKER_NICE:-10}"
 WORKER_THREADS="${WORKER_THREADS:-1}"
+# Cách hạ ưu tiên của worker: nice (nice -n WORKER_NICE, như phiên b6) hoặc idle (chrt --idle, SCHED_IDLE: worker chỉ
+# chạy khi CPU không còn việc của tiến trình thường; tiến trình thường thức dậy thì giành CPU ngay, và CPU chỉ đang chạy
+# worker được coi là rảnh khi kernel chọn chỗ cho nó). Phiên b6: nice 10 vẫn làm p95 của API tăng 64% (1 worker)
+WORKER_SCHED="${WORKER_SCHED:-nice}"
+
+# Mô tả cách hạ ưu tiên, ghi vào meta.json
+worker_sched_label() {
+  case "$WORKER_SCHED" in
+    nice) echo "nice $WORKER_NICE" ;;
+    idle) echo "SCHED_IDLE" ;;
+    *) die "WORKER_SCHED không hợp lệ: $WORKER_SCHED (nice | idle)" ;;
+  esac
+}
 
 # start_workers <n> <jar> <database> <thư mục log> [tham số app...]: khởi động n worker rồi chờ cả n bắt đầu lấy việc
 start_workers() {
   WORKERS=$1 WORKER_JAR=$2 WORKER_DB=$3 WORKER_LOGDIR=$4
   shift 4
   WORKER_ARGS=("$@")
-  local i
+  local i pid
+  worker_sched_label > /dev/null
   for i in $(seq 1 "$WORKERS"); do
     launch_worker "$i"
   done
@@ -386,14 +401,24 @@ start_workers() {
       tail -n 60 "$WORKER_LOGDIR/worker-$i.log" >&2
       die "worker $i không khởi động được (log: $WORKER_LOGDIR/worker-$i.log)"
     }
+    # SCHED_IDLE có thể bị môi trường chặn mà chrt vẫn chạy được lệnh: kiểm tra trên tiến trình thật
+    if [ "$WORKER_SCHED" = idle ]; then
+      pid=$(worker_pid "$i")
+      chrt -p "$pid" | grep -q SCHED_IDLE || die "worker $i không chạy với SCHED_IDLE: $(chrt -p "$pid")"
+    fi
   done
 }
 
 # Khởi động worker i, không chờ. Tham số --diagramio.bench.worker-id chỉ để tìm lại tiến trình (Spring bỏ qua)
 launch_worker() {
-  local i=$1
+  local i=$1 lower
+  if [ "$WORKER_SCHED" = idle ]; then
+    lower=(chrt --idle 0)
+  else
+    lower=(nice -n "$WORKER_NICE")
+  fi
   # shellcheck disable=SC2086 # WORKER_JVM_OPTS, BENCH_APP_ARGS cố ý được tách thành nhiều tham số
-  taskset -c "$SUT_CPUS" nice -n "$WORKER_NICE" "$JAVA" $WORKER_JVM_OPTS -XX:ActiveProcessorCount="$SUT_NCPU" \
+  taskset -c "$SUT_CPUS" "${lower[@]}" "$JAVA" $WORKER_JVM_OPTS -XX:ActiveProcessorCount="$SUT_NCPU" \
     -Xlog:gc:file="$WORKER_LOGDIR/gc-worker-$i.log":uptime,level,tags \
     -jar "$WORKER_JAR" --spring.profiles.active=worker --diagramio.bench.worker-id="$i" \
     --spring.datasource.url="jdbc:postgresql://127.0.0.1:$PG_PORT/$WORKER_DB" \

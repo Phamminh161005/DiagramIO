@@ -28,6 +28,9 @@
 #        bộ, cách làm khi chưa có hàng đợi); C6: hàng đợi, 1 worker; C6w2: 2 worker (competing consumers). Worker chạy
 #        với nice 10 trên cùng CPU của hệ thống được đo. W6k ở C6w2: giết worker 1 giữa đợt xuất, mọi job vẫn phải
 #        xong. Mỗi phép đo 2 lần, khoảng 1,5 giờ
+# b6r    đo lại B6 với worker hạ ưu tiên bằng SCHED_IDLE thay vì nice 10 (phiên b6: nice 10 vẫn làm p95 của API trong đợt
+#        xuất tăng 64% với 1 worker, 100% với 2). Cùng W6 như b6. C6: 1 worker nice 10 (mốc trong cùng phiên); C6i:
+#        1 worker SCHED_IDLE; C6w2i: 2 worker SCHED_IDLE. Mỗi phép đo 2 lần, khoảng 1 giờ
 # tune   tinh chỉnh runtime của B1, mỗi lần một biến: pool Hikari 10 (mặc định) / 20, virtual threads; W2
 #
 # Warm-up 180 giây từ b3 trở đi: phiên b12 (60 giây) cho thấy JIT còn chạy suốt phút đầu của pha đo (CPU app ở
@@ -39,9 +42,9 @@
 #
 # Mỗi cấu hình là một git ref (REF_<cấu hình>) cộng tham số cho app (ARGS_<cấu hình>), số instance sau Nginx
 # (INSTANCES_<cấu hình>, 0 = một app nghe thẳng), heap mỗi instance (HEAP_<cấu hình>: split = chia đều JVM_HEAP,
-# hoặc một kích thước như 2g) và số worker xuất sơ đồ (WORKERS_<cấu hình>, B6); các biến này ghi đè giá trị mặc định
-# của ma trận. Cùng một ref chỉ build một lần (C2,
-# C3 dùng chung một file jar, khác chế độ cache).
+# hoặc một kích thước như 2g), số worker xuất sơ đồ (WORKERS_<cấu hình>, B6) và cách hạ ưu tiên của chúng
+# (WORKER_SCHED_<cấu hình>: nice | idle, xem env.sh); các biến này ghi đè giá trị mặc định của ma trận. Cùng một ref
+# chỉ build một lần (C2, C3 dùng chung một file jar, khác chế độ cache).
 # Một dòng của PLAN có thể kèm ONLY=<cấu hình>[,<cấu hình>...]: chỉ chạy ở các cấu hình đó (W7 chỉ có nghĩa khi có
 # nhiều instance).
 # Biến môi trường khác: REPS, SCALE, WARMUP, MEASURE, RESULTS_DIR.
@@ -52,6 +55,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
 matrix=${1:-b12}
 declare -A DEFAULT_REF=() DEFAULT_ARGS=() DEFAULT_INSTANCES=() DEFAULT_HEAP=() DEFAULT_WORKERS=()
+declare -A DEFAULT_WORKER_SCHED=()
 EXPLAIN=()
 case "$matrix" in
   b12)
@@ -154,6 +158,17 @@ case "$matrix" in
     )
     PROFILE_PLAN=()
     ;;
+  b6r)
+    CONFIGS=(C6 C6i C6w2i)
+    DEFAULT_ARGS=([C6]="--diagramio.cache.mode=two-level" [C6i]="--diagramio.cache.mode=two-level"
+                  [C6w2i]="--diagramio.cache.mode=two-level")
+    DEFAULT_INSTANCES=([C6]=1 [C6i]=1 [C6w2i]=1)
+    DEFAULT_WORKERS=([C6]=1 [C6i]=1 [C6w2i]=2)
+    DEFAULT_WORKER_SCHED=([C6]=nice [C6i]=idle [C6w2i]=idle)
+    : "${REPS:=2}" "${SCALE:=1.0}" "${WARMUP:=180}" "${MEASURE:=180}"
+    PLAN=("w6 fixed 400 WARMUP_RAMP=90 EXPORT_COUNT=30 EXPORT_AT=60 EXPORT_SPREAD=10 EXPORT_WINDOW=60")
+    PROFILE_PLAN=()
+    ;;
   tune)
     CONFIGS=(C1 C1pool20 C1vt)
     DEFAULT_REF=([C1]=v2.1-b1 [C1pool20]=v2.1-b1 [C1vt]=v2.1-b1)
@@ -196,6 +211,7 @@ case "$matrix" in
                   [C6s]="--diagramio.cache.mode=two-level --diagramio.export.mode=sync")
     DEFAULT_INSTANCES=([C4x2]=2 [C5]=1 [C6]=1 [C6s]=1)
     DEFAULT_WORKERS=([C6]=2)
+    DEFAULT_WORKER_SCHED=([C6]=idle)   # kiểm tra luôn chrt --idle (SCHED_IDLE) của b6r trên máy đo
     DEFAULT_HEAP=([C4x2]=768m)   # thử cả nhánh heap cố định cho mỗi instance
     # C6: hạn giữ việc 15 giây (mặc định 60) để job của worker bị giết ở W6k được lấy lại trong pha đo ngắn của quick
     EXPLAIN=(C1)
@@ -215,7 +231,7 @@ case "$matrix" in
     PROFILE_PLAN=("w2 fixed 50 MAX_VUS=100 PRE_VUS=20")
     ;;
   *)
-    die "ma trận không có: $matrix (b12 | b3 | b4 | b4r | b5 | b6 | tune | m0 | quick)"
+    die "ma trận không có: $matrix (b12 | b3 | b4 | b4r | b5 | b6 | b6r | tune | m0 | quick)"
     ;;
 esac
 export WARMUP MEASURE
@@ -226,18 +242,21 @@ log "Phiên đo $session (ma trận $matrix, ${#CONFIGS[@]} cấu hình, $REPS l
 # Một lệnh in thông tin lỗi không được làm dừng cả phiên (env.txt vẫn có phần còn lại)
 bash "$BENCH_DIR/kaggle/env_report.sh" > "$session/env.txt" 2>&1 || log "CẢNH BÁO: env_report.sh báo lỗi, xem env.txt"
 
-declare -A JARS ARGS BUILT CFG_INSTANCES CFG_HEAP CFG_WORKERS
+declare -A JARS ARGS BUILT CFG_INSTANCES CFG_HEAP CFG_WORKERS CFG_WORKER_SCHED
 for cfg in "${CONFIGS[@]}"; do
   ref_var="REF_$cfg"
   args_var="ARGS_$cfg"
   instances_var="INSTANCES_$cfg"
   heap_var="HEAP_$cfg"
   workers_var="WORKERS_$cfg"
+  sched_var="WORKER_SCHED_$cfg"
   ref=${!ref_var:-${DEFAULT_REF[$cfg]:-HEAD}}
   ARGS[$cfg]=${!args_var-${DEFAULT_ARGS[$cfg]:-}}
   CFG_INSTANCES[$cfg]=${!instances_var:-${DEFAULT_INSTANCES[$cfg]:-0}}
   CFG_HEAP[$cfg]=${!heap_var:-${DEFAULT_HEAP[$cfg]:-split}}
   CFG_WORKERS[$cfg]=${!workers_var:-${DEFAULT_WORKERS[$cfg]:-0}}
+  # Không đặt thì theo WORKER_SCHED của môi trường (mặc định nice, env.sh)
+  CFG_WORKER_SCHED[$cfg]=${!sched_var:-${DEFAULT_WORKER_SCHED[$cfg]:-${WORKER_SCHED:-nice}}}
   if [ "$matrix" = quick ] && [ -z "${!ref_var:-}" ]; then
     ref=WORKTREE
   fi
@@ -279,7 +298,7 @@ run_entry() {  # run_entry <rep> <cfg> <entry> [--profile]
     case "$word" in ONLY=*) ;; *) kept+=("$word") ;; esac
   done
   # shellcheck disable=SC2086 # extra cố ý rỗng hoặc một tham số
-  env "${kept[@]}" APP_ARGS="${ARGS[$cfg]}" INSTANCE_HEAP="${CFG_HEAP[$cfg]}" \
+  env "${kept[@]}" APP_ARGS="${ARGS[$cfg]}" INSTANCE_HEAP="${CFG_HEAP[$cfg]}" WORKER_SCHED="${CFG_WORKER_SCHED[$cfg]}" \
     bash "$BENCH_DIR/kaggle/run_one.sh" --config "$cfg" --jar "${JARS[$cfg]}" \
     --workload "$workload" --mode "$mode" --level "$level" --rep "$rep" --session "$session" \
     --instances "${CFG_INSTANCES[$cfg]}" --workers "${CFG_WORKERS[$cfg]}" $extra \

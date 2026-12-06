@@ -220,7 +220,11 @@ def run_metrics(run: Run) -> dict:
                # B4: số instance sau Nginx (0: một app nghe thẳng), sự cố của W7 (kill, rolling)
                "instances": run.meta.get("instances") or 0, "incident": run.meta.get("incident"),
                "heap_mb_per_instance": run.meta.get("heap_mb_per_instance"),
-               "pool_per_instance": run.meta.get("pool_per_instance")}
+               "pool_per_instance": run.meta.get("pool_per_instance"),
+               # B6: số worker xuất sơ đồ và cách hạ ưu tiên của chúng. Phiên b6 chưa ghi worker_sched: khi đó worker
+               # luôn chạy với nice WORKER_NICE, mặc định 10 (notebook không đổi)
+               "workers": run.meta.get("workers") or 0,
+               "worker_sched": run.meta.get("worker_sched", "nice 10" if run.meta.get("workers") else None)}
     d = "http_req_duration{phase:measure}"
     count = run.value("http_reqs{phase:measure}", "count", 0) or 0
     m.update(count=count, p50=run.value(d, "med"), p95=run.value(d, "p(95)"), p99=run.value(d, "p(99)"),
@@ -567,8 +571,11 @@ def validity(m: dict) -> list[str]:
     if exports and exports["windows"]["before"]["err"] >= SLO_ERROR_RATE:
         issues.append(f"lỗi {100 * exports['windows']['before']['err']:.2f}% ngay trước đợt xuất "
                       "(hệ thống chưa ổn định)")
-    if exports and exports["dropped"]:
-        issues.append(f"{exports['dropped']:.0f} yêu cầu xuất không gửi được (thiếu VU)")
+    # So số yêu cầu đã gửi với số dự định, không dùng dropped_iterations: k6 có thể bắt đầu thêm một lần lặp ở cuối
+    # đợt (không gửi gì), lần đó bị bỏ khi mọi VU đang bận mà không thiếu yêu cầu nào (phiên b6, bản đồng bộ)
+    missing = exports["config"]["count"] - exports["kinds"]["request"]["count"] if exports else 0
+    if missing > 0:
+        issues.append(f"{missing:.0f} yêu cầu xuất không gửi được (thiếu VU)")
     return issues
 
 
@@ -1223,6 +1230,10 @@ def write_report(session: Path, metrics: list[dict]) -> Path:
                     if scaled.get("heap_mb_per_instance"):
                         args += (f", mỗi instance heap {scaled['heap_mb_per_instance']} MB, pool "
                                  f"{scaled['pool_per_instance']} kết nối")
+                workers = next((m for m in metrics if m["config"] == cfg and m.get("workers")), None)
+                if workers:
+                    sched = f" ({workers['worker_sched']})" if workers.get("worker_sched") else ""
+                    args += f"; {workers['workers']} worker xuất sơ đồ{sched}"
                 lines.append(f"- Cấu hình {cfg}: `{ref}` (commit `{sha[:10]}`){args}")
     explain_lines = explain_tables(session)
     manifest_path = session / "manifest.json"

@@ -14,7 +14,8 @@
 #   --mode      closed (level = số VU) | fixed (level = request/giây) | capacity (level bỏ qua; bậc tải lấy từ
 #               RATE_START, RATE_STEP, RATE_MAX, STEP)
 #   --instances số instance sau Nginx (B4); 0 (mặc định) là một app nghe thẳng APP_PORT như trước
-#   --workers   số tiến trình worker xuất sơ đồ (B6), chạy với độ ưu tiên thấp (WORKER_NICE); 0 (mặc định) là không có
+#   --workers   số tiến trình worker xuất sơ đồ (B6), chạy với độ ưu tiên thấp (WORKER_SCHED: nice WORKER_NICE hoặc
+#               idle); 0 (mặc định) là không có
 #   --profile   lấy flame graph CPU (async-profiler) PROFILE_SECONDS giây ở giữa pha đo; lần chạy này
 #               bị nhiễu bởi profiler nên báo cáo không gộp nó vào số liệu độ trễ
 #
@@ -282,6 +283,7 @@ META_JVM="$JVM_OPTS" META_SUT="$SUT_CPUS" META_LOADGEN="$LOADGEN_CPUS" META_WARM
 META_K6_ENV="${k6_env[*]}" META_APP_ARGS="${APP_ARGS:-}" META_MANIFEST="$DATASET_DIR/manifest.json" \
 META_INSTANCES="$instances" META_WORKERS="$workers" META_INCIDENT="$incident" META_HEAP_MB="${INSTANCE_HEAP_MB:-}" \
 META_POOL="${INSTANCE_POOL:-}" META_ROLL_SETTLE="$([ "$incident" = rolling ] && echo "${ROLL_SETTLE:-60}")" \
+META_WORKER_SCHED="$([ "$workers" -gt 0 ] && worker_sched_label)" \
 "$PYTHON" - "$run_dir/meta.json" << 'EOF'
 import hashlib, json, os, sys
 e = os.environ
@@ -297,6 +299,7 @@ meta = {
     "heap_mb_per_instance": int(e["META_HEAP_MB"]) if e["META_HEAP_MB"] else None,
     "pool_per_instance": int(e["META_POOL"]) if e["META_POOL"] else None,
     "roll_settle_s": int(e["META_ROLL_SETTLE"]) if e["META_ROLL_SETTLE"] else None,
+    "worker_sched": e["META_WORKER_SCHED"] or None,
     "dataset_manifest_sha256": hashlib.sha256(open(manifest, "rb").read()).hexdigest() if os.path.exists(manifest) else None,
 }
 with open(sys.argv[1], "w") as f:

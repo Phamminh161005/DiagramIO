@@ -16,7 +16,7 @@ bench/
 │   ├── app-bench.yml          cấu hình thêm cho app khi đo (B5: địa chỉ client giả lập, giới hạn theo địa chỉ cao;
 │   │                          B6: giới hạn số job xuất đang chờ cao)
 │   ├── explain.sh             EXPLAIN (ANALYZE, BUFFERS) các truy vấn danh sách, tìm kiếm, link, lịch sử
-│   └── run_matrix.sh          chạy cả một ma trận đo (b12, b3, b4, b4r, b5, b6, tune, m0, quick) rồi tổng hợp báo cáo
+│   └── run_matrix.sh          chạy cả một ma trận đo (b12, b3, b4, b4r, b5, b6, b6r, tune, m0, quick) rồi tổng hợp báo cáo
 ├── seed/gen.py                sinh dữ liệu xác định theo seed (CSV cho COPY, fixture cho k6)
 ├── k6/                        kịch bản tải: w1.js (chuỗi của pha 1), w2.js (hỗn hợp đọc/ghi; W3 = W2 sơ đồ lớn;
 │                              W5 = W2 cộng bão đăng nhập của lib/storm.js; W6 = W2 cộng đợt xuất của lib/exports.js)
@@ -44,6 +44,7 @@ Số câu SQL mỗi request không phụ thuộc phần cứng nên được đo
    - `b4r`: đo lại B4 sau ba sửa đổi phiên `b4` cho thấy cần (Nginx giữ body trong bộ nhớ, khởi động lại cuốn chiếu chờ JVM ấm, heap riêng cho mỗi instance): C3, C4x1, C4x3 (heap chia đều như `b4`), C4x3h (mỗi instance 2 GB); W2 400 req/s và sức chứa; W7 ở C4x3h; W7r ở C4x3 và C4x3h; khoảng 3,5-4 giờ với `REPS=2`;
    - `b5`: bảo vệ phần đăng nhập (B5): một instance sau Nginx, C4x1 (cờ B5 tắt) so với C5 (giới hạn tần suất thật, bulkhead mặc định: 1 phép băm cùng lúc trên 3 CPU) và C5n2 (bulkhead 2); W5 (W2 400 req/s cộng bão đăng nhập 100 lần/giây trong 60 giây giữa pha đo) ở cả ba, W2 400 req/s ở C4x1 và C5; khoảng 1,5 giờ với `REPS=2`;
    - `b6`: xuất sơ đồ (B6): một instance sau Nginx, C6s (vẽ ngay trong request) so với C6 (hàng đợi, 1 worker) và C6w2 (2 worker); W6 (W2 400 req/s cộng 30 yêu cầu xuất PNG sơ đồ lớn rải trong 10 giây từ giây 60 của pha đo) ở cả ba, W6k (giết worker 1 giữa đợt xuất) ở C6w2; khoảng 1,5 giờ với `REPS=2`;
+   - `b6r`: đo lại B6 với worker hạ ưu tiên bằng SCHED_IDLE thay vì `nice 10` (phiên `b6`: p95 của API trong đợt xuất vẫn tăng 64% với 1 worker): C6 (1 worker `nice 10`, mốc trong cùng phiên), C6i (1 worker SCHED_IDLE), C6w2i (2 worker SCHED_IDLE); W6 như `b6`; khoảng 1 giờ với `REPS=2`;
    - `tune`: tinh chỉnh runtime của B1 (pool Hikari 20, virtual threads), khoảng 1,5 giờ;
    - `m0`: chỉ C0, khoảng 3,5 giờ.
 5. Khi xong, tải `results.tgz` trong tab **Output**, giải nén vào `bench/results/` của repo, rồi commit các file tóm tắt (mục 5).
@@ -94,7 +95,7 @@ Request của W2 trong W5 được gắn cửa sổ `before`, `during`, `after` 
 
 Đợt xuất của W6 (`k6/lib/exports.js`, [ADR-0008](../docs/adr/0008-xuat-so-do-bat-dong-bo.md)): mỗi yêu cầu một sơ đồ khác nhau, do chính chủ sơ đồ xuất. App chạy bản bất đồng bộ (mặc định) thì k6 gửi `POST /diagrams/{id}/exports`, hỏi trạng thái theo `Retry-After` tới khi xong rồi tải file; app chạy `diagramio.export.mode=sync` (cấu hình C6s) thì k6 gọi `GET /diagrams/{id}/export`, vẽ ngay trong request. `export_duration` là thời gian từ lúc gửi yêu cầu tới lúc tải xong file, đúng thứ người dùng chờ; quá `EXPORT_TIMEOUT` giây (150) thì tính là quá giờ. Request của W2 được gắn cửa sổ `before`, `during`, `after` (cửa sổ "trong" kéo `EXPORT_WINDOW` giây, mặc định 60, để gồm cả lúc worker còn vẽ) và ô 10 giây như W5; request của đợt xuất có pha riêng (`export`) theo loại (`request`, `poll`, `download`).
 
-Worker (`run_one.sh --workers N`, `WORKERS_<cấu hình>`): cùng jar với app, profile `worker`, khởi động sau app (app đã chạy migration), chạy trên CPU của hệ thống được đo với `nice` `WORKER_NICE` (10), heap riêng (`WORKER_JVM_OPTS`, 1 GB), `WORKER_THREADS` luồng vẽ (1). Worker nhận các tham số `--diagramio.export.*` của cấu hình (`APP_ARGS`, ví dụ `--diagramio.export.lease=15s` của quick: hạn giữ việc do worker lấy job đặt), không nhận phần còn lại (cache, pool là của app). `procstat.csv` có nhóm `worker` riêng, không cộng vào app.
+Worker (`run_one.sh --workers N`, `WORKERS_<cấu hình>`): cùng jar với app, profile `worker`, khởi động sau app (app đã chạy migration), chạy trên CPU của hệ thống được đo với độ ưu tiên thấp (`WORKER_SCHED`: `nice` là `nice -n WORKER_NICE`, mặc định 10; `idle` là SCHED_IDLE qua `chrt --idle 0`, kiểm tra lại trên tiến trình thật sau khi khởi động, `meta.json` ghi `worker_sched`), heap riêng (`WORKER_JVM_OPTS`, 1 GB), `WORKER_THREADS` luồng vẽ (1). Worker nhận các tham số `--diagramio.export.*` của cấu hình (`APP_ARGS`, ví dụ `--diagramio.export.lease=15s` của quick: hạn giữ việc do worker lấy job đặt), không nhận phần còn lại (cache, pool là của app). `procstat.csv` có nhóm `worker` riêng, không cộng vào app.
 
 Tỉ lệ thao tác của W2 (đổi bằng biến `MIX`, JSON):
 
@@ -128,6 +129,7 @@ Biến môi trường hay dùng (đầy đủ trong `kaggle/env.sh`, `k6/lib/con
 | `ARGS_<cấu hình>` | theo ma trận (b12: `C2=--diagramio.cache.mode=local`, `C3=--diagramio.cache.mode=two-level`) | tham số thêm cho app của cấu hình đó |
 | `INSTANCES_<cấu hình>` | theo ma trận (b4: `C4x1=1`, `C4x2=2`, `C4x3=3`, còn lại 0) | số instance sau Nginx; 0 = một app nghe thẳng cổng API |
 | `WORKERS_<cấu hình>` | theo ma trận (b6: `C6=1`, `C6w2=2`, còn lại 0) | số tiến trình worker xuất sơ đồ |
+| `WORKER_SCHED_<cấu hình>` | theo ma trận (b6r: `C6i`, `C6w2i` là `idle`), không có thì `WORKER_SCHED` | cách hạ ưu tiên của worker: `nice` hoặc `idle` |
 | `REPS`, `WARMUP`, `MEASURE` | theo ma trận (b3, b4: 2, 180, 180) | số lần lặp, giây warm-up, giây đo |
 | `WARMUP_RAMP`, `RAMP_FROM` | 0 (b4: 90), 50 | tốc độ cố định: số giây đầu warm-up tăng dần từ `RAMP_FROM` req/s lên mức yêu cầu |
 | `POOL_TOTAL` | 12 | tổng số kết nối CSDL, chia đều cho các instance |
@@ -137,7 +139,7 @@ Biến môi trường hay dùng (đầy đủ trong `kaggle/env.sh`, `k6/lib/con
 | `STORM_STUFFING`, `STORM_SPRAY`, `STORM_VICTIMS`, `STORM_BOTS`, `STORM_ADDRESSES`, `STORM_MAX_VUS` | 0.4, 0.3, 20, 4, 3000, 400 | W5: thành phần của cơn bão (bảng ở trên), số VU tối đa của cơn bão |
 | `EXPORT_COUNT`, `EXPORT_AT`, `EXPORT_SPREAD`, `EXPORT_WINDOW` | 30, 60, 10, 60 | W6: số yêu cầu xuất, giây bắt đầu trong pha đo, số giây rải các yêu cầu, độ dài cửa sổ "trong đợt xuất" |
 | `EXPORT_FORMAT`, `EXPORT_SIZE`, `EXPORT_TIMEOUT` | `png`, `L`, 150 | W6: định dạng, cỡ sơ đồ được xuất, giây tối đa cho một yêu cầu xuất |
-| `WORKER_NICE`, `WORKER_THREADS`, `WORKER_JVM_OPTS` | 10, 1, `-Xms512m -Xmx1g -XX:+UseG1GC` | worker xuất sơ đồ: độ ưu tiên, số luồng vẽ, cờ JVM |
+| `WORKER_SCHED`, `WORKER_NICE`, `WORKER_THREADS`, `WORKER_JVM_OPTS` | `nice`, 10, 1, `-Xms512m -Xmx1g -XX:+UseG1GC` | worker xuất sơ đồ: cách hạ ưu tiên (`nice` hoặc `idle`), mức nice, số luồng vẽ, cờ JVM |
 | `SCALE` | 1.0 | quy mô dữ liệu (1.0 = 2.000 user, 50.000 sơ đồ, ~150.000 phiên bản) |
 | `SUT_CPUS`, `LOADGEN_CPUS` | 3 CPU đầu, CPU thứ 4 | bố trí CPU |
 | `JVM_HEAP` | `2g` | heap cố định (`-Xms` = `-Xmx`) |

@@ -268,7 +268,7 @@ flowchart LR
 | Kafka, RabbitMQ | Quá nặng cho 4 vCPU. Hàng đợi export và phát sự kiện đủ dùng với PostgreSQL `SKIP LOCKED` và Redis pub/sub |
 | Bản sao chỉ đọc của PostgreSQL | Trên cùng một máy không có thêm CPU hay đĩa, chỉ thêm tải sao chép; cache (B2) giảm tải đọc hiệu quả hơn. Ghi vào hướng tiếp theo khi có nhiều máy |
 | CRDT (Yjs, Automerge) cho cộng tác | Sơ đồ là tập phần tử có id, không phải chuỗi văn bản: thao tác trên các phần tử khác nhau vốn giao hoán, chỉ cần server sắp thứ tự (B8). CRDT cần thư viện phía client và metadata lớn |
-| Lưu phiên bản dạng delta (JSON Patch) | Khôi phục phải cộng dồn nhiều patch nên chậm và phức tạp; hash nội dung + nén LZ4 lấy được phần lớn lợi ích (B7) |
+| Lưu phiên bản dạng delta (JSON Patch) | Khôi phục phải cộng dồn nhiều patch nên chậm và phức tạp; hash nội dung + nén LZ4 lấy được phần lớn lợi ích (B7). **Sau B7:** nhận định này sai với lịch sử mà mỗi lần lưu đều có sửa đổi, vì khử trùng lặp chỉ gộp bản trùng hệt và LZ4 lưu nhiều hơn pglz; delta hay lưu theo phần tử là hướng tiếp nếu cần giảm dung lượng hơn nữa ([ADR-0009](adr/0009-luu-phien-ban-theo-noi-dung.md)) |
 | Kubernetes | Kaggle không chạy container; ngoài phạm vi môn học |
 | Nén gzip mọi response làm cải tiến chính | Đo trên localhost thì chỉ tốn thêm CPU mà không có lợi về băng thông. Chỉ báo cáo số byte tiết kiệm được; có thể bật ở Nginx khi triển khai thật |
 
@@ -511,6 +511,13 @@ sequenceDiagram
 
 **Đo.** QA-ST1: dung lượng `diagram_versions` cộng `diagram_contents` trước và sau, trên cùng một kịch bản sinh phiên bản; độ trễ snapshot, khôi phục, xem phiên bản trên W3 không được tệ hơn.
 
+**Đã làm khác kế hoạch** ([ADR-0009](adr/0009-luu-phien-ban-theo-noi-dung.md)):
+- Khóa nội dung là `(diagram_id, hash)` thay vì chỉ `hash`: không dùng chung nội dung giữa các sơ đồ, nên không có kênh phụ (thời gian snapshot cho biết người khác đã lưu một nội dung hay chưa) và không cần job dọn (xóa sơ đồ cascade xóa nội dung của nó).
+- Hash do app tính khi ghi sơ đồ (cột `diagrams.content_hash`), không tính trong CSDL lúc snapshot: dựng lại text từ `jsonb` rồi băm tốn khoảng 15-20 ms mỗi MB, trong lúc giữ khóa dòng.
+- Không bật LZ4: trên mẫu dữ liệu đo, LZ4 lưu nhiều hơn pglz 23% (nhanh hơn khi đọc và ghi), đi ngược QA-ST1; `INSERT ... SELECT` lại chép nguyên giá trị đã nén, nên đặt nén cho riêng `diagram_contents` không có tác dụng. LZ4 thành cấu hình của CSDL (`default_toast_compression`), đo ở C7z.
+- Không làm chính sách giữ: xóa phiên bản là đổi hành vi (phiên bản bất biến).
+- Đo bằng kịch bản mới WH (`bench/k6/history.js`), ma trận `b7`.
+
 ### B8. Cộng tác thời gian thực theo thao tác (Could, điểm cộng)
 
 **Bài toán (từ đặc tả).** README pha 1 ghi rõ: hai người cùng sửa thì người lưu sau nhận 409, phải tải lại cả sơ đồ rồi sửa lại. Mỗi lần sửa gửi lại toàn bộ `data` (tới 2 MB) dù chỉ đổi một node. Người dùng không thấy thay đổi của nhau cho tới khi tải lại.
@@ -648,7 +655,8 @@ Báo cáo kết quả trình bày mọi bài toán theo cùng một khung: kịc
 - [x] B6: export đồng bộ và bất đồng bộ, hàng đợi PostgreSQL (`FOR UPDATE SKIP LOCKED`, hạn giữ việc, fencing token, thử lại rồi dead-letter, `LISTEN/NOTIFY` cộng hỏi định kỳ), worker là tiến trình riêng (profile `worker`), SVG, PNG, PDF, JSON, W6 và W6k ([ADR-0008](adr/0008-xuat-so-do-bat-dong-bo.md), tag `v2.6-b6`)
   - [x] Số đo trên Kaggle (phiên `b6`, [kết quả](pha-2/ket-qua.md) mục 10): vẽ trong request làm app hết heap và p95 các endpoint khác lên 238 ms; hàng đợi giữ ở 18 ms, 30/30 job xong kể cả khi giết worker giữa chừng; mức tăng ≤ 20% của QA-P4 chưa đạt (+64%) vì worker chung CPU với API, chỉ hạ độ ưu tiên (`nice`) thì không đủ; worker thứ hai trên cùng máy không thêm năng lực
   - [ ] Tùy chọn: đo lại với worker SCHED_IDLE thay cho `nice` (ma trận `b6r`, tag `v2.6.1`)
-- [ ] B7: khử trùng lặp, LZ4, đo dung lượng
+- [x] B7: khử trùng lặp theo SHA-256 trong từng sơ đồ (`diagram_contents`, migration V7), hash do app tính khi ghi, snapshot vẫn một câu lệnh; LZ4 là cấu hình của CSDL, không bật mặc định; kịch bản WH và ma trận `b7` ([ADR-0009](adr/0009-luu-phien-ban-theo-noi-dung.md), tag `v2.7-b7`)
+  - [ ] Số đo trên Kaggle (ma trận `b7`): dung lượng (QA-ST1), độ trễ lưu, khôi phục, xem phiên bản trên W3, thời gian migration trên dữ liệu chuẩn
 
 **Could**
 - [ ] B8: PATCH thao tác, WebSocket + STOMP, Redis pub/sub, `diagram_ops`, test hội tụ, W4

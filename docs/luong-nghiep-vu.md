@@ -102,6 +102,7 @@ Snapshot là bản chụp cố định của `data` tại thời điểm lưu, �
 - Từ bước khóa dòng tới bước lưu snapshot chạy trong một transaction. Dòng sơ đồ bị khóa bằng `SELECT ... FOR UPDATE` nên các request lưu cùng lúc trên cùng sơ đồ phải xếp hàng, không ai lấy trùng số thứ tự. Ràng buộc `UNIQUE (diagram_id, version_number)` là lớp bảo vệ cuối cùng, nếu vẫn trùng thì trả 409.
 - Trường `version` gửi kèm giúp tránh tình huống: An vừa `PUT` xong, Bình sửa chen vào, rồi request lưu của An lại chụp nhầm nội dung của Bình. Việc so version diễn ra sau khi đã khóa, nên không ai chen vào được giữa lúc so và lúc chụp.
 - Snapshot lưu `data` hiện tại, ghi chú và `createdBy` (để NULL nếu tạo qua link mà không đăng nhập). `data` được chép ngay trong CSDL bằng một câu `INSERT ... SELECT` (cả số thứ tự cũng tính trong câu đó), không đi qua app.
+- Từ B7 ([ADR-0009](adr/0009-luu-phien-ban-theo-noi-dung.md)), mỗi nội dung khác nhau của một sơ đồ chỉ được lưu một lần (bảng `diagram_contents`, khóa là sơ đồ và SHA-256 của nội dung); phiên bản chỉ giữ hash. Lưu một nội dung sơ đồ đã có (chưa sửa gì từ lần lưu trước, hay vừa khôi phục) chỉ thêm một dòng phiên bản nhỏ. Hash do app tính mỗi lần ghi sơ đồ, nên snapshot không phải băm `data`. Người dùng không thấy khác biệt nào: mỗi phiên bản vẫn có số thứ tự, ghi chú và nội dung riêng.
 
 ## 6. Khôi phục phiên bản
 
@@ -114,7 +115,7 @@ Khôi phục là chép `data` của một snapshot cũ vào sơ đồ hiện t�
 - "Được sửa" giống mục 4. "Phiên bản hợp lệ" là phiên bản tồn tại và thuộc đúng sơ đồ này.
 - Toàn bộ luồng chạy trong một transaction. Bản sao lưu được tạo trước rồi mới ghi đè, nên không bao giờ có lúc sơ đồ đã bị ghi đè mà chưa có bản sao lưu. Bản sao lưu có ghi chú `Auto backup before restoring version N`.
 - Chỉ phần `data` được khôi phục; tiêu đề, loại sơ đồ và `isPublic` giữ nguyên. Các snapshot cũ không bị sửa hay xóa.
-- Cả bản sao lưu lẫn việc ghi đè đều chép `data` ngay trong CSDL (`INSERT ... SELECT`, `UPDATE ... FROM`); `data` chỉ đi lên app một lần để trả response.
+- Cả bản sao lưu lẫn việc ghi đè đều chép `data` ngay trong CSDL (`INSERT ... SELECT`, `UPDATE ... FROM`); `data` chỉ đi lên app một lần để trả response. Trạng thái hiện tại thường vừa được lưu thành phiên bản, nên bản sao lưu thường không tốn thêm một bản sao nội dung nào (B7).
 - Response trả về cả sơ đồ sau khi khôi phục và snapshot sao lưu vừa tạo.
 
 ## 7. Vòng đời link chia sẻ

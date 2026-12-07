@@ -33,13 +33,17 @@ function countStatus(status) {
 
 /**
  * Một request. route là mẫu đường dẫn không chứa id (ví dụ "/diagrams/<id>") để k6 gom số liệu theo endpoint
- * thay vì theo từng URL. Body chỉ được đọc khi readBody = true (mặc định k6 bỏ body để đỡ CPU).
+ * thay vì theo từng URL. Body chỉ được đọc khi readBody = true (mặc định k6 bỏ body để đỡ CPU). tags là tag thêm
+ * cho request, ví dụ cỡ sơ đồ.
  */
 export function call(method, route, path, { op, body = null, token = null, shareToken = null, ifNoneMatch = null,
-  readBody = false, client = null } = {}) {
+  readBody = false, client = null, tags: extraTags = null } = {}) {
   const tags = phaseTags();
   tags.op = op;
   tags.name = `${method} ${route}`;
+  if (extraTags) {
+    Object.assign(tags, extraTags);   // ví dụ cỡ sơ đồ của kịch bản sinh lịch sử (history.js)
+  }
   const headers = {};
   if (token) {
     headers.Authorization = `Bearer ${token}`;

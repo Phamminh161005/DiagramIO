@@ -94,7 +94,12 @@
 - Before restoring an old version, snapshot the current state, then copy the selected snapshot into the current diagram state atomically.
 - Keep authorization checks, version checks, and related writes within the appropriate transaction boundaries.
 - Read only the columns an operation needs: lists and version history use summary projections without `data`; snapshots and restores copy `data` inside the database (`INSERT ... SELECT`, `UPDATE ... FROM`) instead of sending it through the app.
-- Do not mix JPA and hand-written SQL on the same table: inside one transaction a JPA entity already loaded does not see JDBC `UPDATE`/`DELETE`. The `diagrams`, `diagram_versions` adapters are SQL only.
+- Do not mix JPA and hand-written SQL on the same table: inside one transaction a JPA entity already loaded does not see JDBC `UPDATE`/`DELETE`. The `diagrams`, `diagram_versions` adapters are SQL only (and so is `diagram_contents`).
+- Version content is stored once per diagram (B7, ADR-0009): `diagram_versions.content_hash` points to `diagram_contents (diagram_id, hash)`, which holds the `data`. Keep its invariants:
+  - Every write of `diagrams.data` also sets `diagrams.content_hash`: the SHA-256 of the exact JSON string the app writes (`ContentHash.of`), or the content's own hash when a restore copies it back. `NULL` means a row written before B7; the snapshot then hashes `data::text` in the database. Never write `data` without its hash.
+  - A snapshot is one statement (CTEs: insert the content with `ON CONFLICT DO NOTHING`, then the version row); `data` never goes through the app for it.
+  - Content rows are immutable and are never deleted on their own: they go only with their diagram (`ON DELETE CASCADE`), so no clean-up job is needed. Keep deduplication per diagram: never look content up across diagrams (whether a hash already exists would tell one user what another stored).
+  - TOAST compression is a database setting (`default_toast_compression`), not part of the schema: `INSERT ... SELECT` keeps the compression a value was written with. LZ4 reads and writes faster but stores about 23% more than the default pglz (ADR-0009).
 - Diagrams and versions are cached (`infrastructure/cache`, ADR-0003; mode `diagramio.cache.mode`: `none`, `local`, `redis`, `two-level`). Keep its invariants:
   - Every write to `diagrams` goes through `DiagramRepository`, so the decorator can write the new state to the cache after commit. Never change that table from another adapter or with SQL elsewhere.
   - The cache only accepts a newer `version` (version-checked write-through); deletes leave a tombstone. Do not add plain "put" or "evict then reload" paths.

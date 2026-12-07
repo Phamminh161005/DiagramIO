@@ -482,7 +482,8 @@ reset_run_db() {
     redis_cli FLUSHALL > /dev/null
   fi
   pg_admin -d postgres -c "DROP DATABASE IF EXISTS $DB_RUN WITH (FORCE)"
-  pg_admin -d postgres -c "CREATE DATABASE $DB_RUN TEMPLATE $DB_TEMPLATE OWNER $DB_USER STRATEGY FILE_COPY"
+  # RUN_TEMPLATE: CSDL mẫu đã migrate cho một jar mới hơn (migrate_template.sh); mặc định là CSDL mẫu chung
+  pg_admin -d postgres -c "CREATE DATABASE $DB_RUN TEMPLATE ${RUN_TEMPLATE:-$DB_TEMPLATE} OWNER $DB_USER STRATEGY FILE_COPY"
   pg_admin -d "$DB_RUN" -c "SELECT count(pg_prewarm(c.oid)) FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname IN ('public', 'pg_toast') AND c.relkind IN ('r', 'i', 't')" > /dev/null

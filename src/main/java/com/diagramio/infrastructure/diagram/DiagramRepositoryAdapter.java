@@ -49,6 +49,7 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
                 .addValue("title", diagram.getTitle())
                 .addValue("type", diagram.getDiagramType().name())
                 .addValue("data", diagram.getData().json())
+                .addValue("contentHash", ContentHash.of(diagram.getData().json()))
                 .addValue("version", diagram.getVersion())
                 .addValue("isPublic", diagram.isPublic())
                 .addValue("ownerId", diagram.getOwnerId())
@@ -56,10 +57,10 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
                 .addValue("createdAt", timestamp(diagram.getCreatedAt()))
                 .addValue("updatedAt", timestamp(diagram.getUpdatedAt()));
         return jdbc.queryForObject("""
-                INSERT INTO diagrams (id, title, diagram_type, data, version, is_public, owner_id, updated_by,
-                                      created_at, updated_at)
-                VALUES (:id, :title, :type, CAST(:data AS jsonb), :version, :isPublic, :ownerId, :updatedBy,
-                        COALESCE(:createdAt, now()), COALESCE(:updatedAt, now()))
+                INSERT INTO diagrams (id, title, diagram_type, data, content_hash, version, is_public, owner_id,
+                                      updated_by, created_at, updated_at)
+                VALUES (:id, :title, :type, CAST(:data AS jsonb), :contentHash, :version, :isPublic, :ownerId,
+                        :updatedBy, COALESCE(:createdAt, now()), COALESCE(:updatedAt, now()))
                 RETURNING created_at, updated_at""", params, (rs, n) -> new Diagram(id, diagram.getTitle(),
                 diagram.getDiagramType(), diagram.getData(), diagram.getVersion(), diagram.isPublic(),
                 diagram.getOwnerId(), diagram.getUpdatedBy(), instant(rs, "created_at"), instant(rs, "updated_at")));
@@ -93,13 +94,14 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
                 .addValue("title", diagram.getTitle())
                 .addValue("type", diagram.getDiagramType().name())
                 .addValue("data", diagram.getData().json())
+                .addValue("contentHash", ContentHash.of(diagram.getData().json()))
                 .addValue("changePrivacy", changePrivacy)
                 .addValue("isPublic", diagram.isPublic())
                 .addValue("updatedBy", diagram.getUpdatedBy())
                 .addValue("updatedAt", timestamp(diagram.getUpdatedAt()));
         List<Diagram> updated = jdbc.query("""
                 UPDATE diagrams
-                SET title = :title, diagram_type = :type, data = CAST(:data AS jsonb),
+                SET title = :title, diagram_type = :type, data = CAST(:data AS jsonb), content_hash = :contentHash,
                     is_public = CASE WHEN :changePrivacy THEN :isPublic ELSE is_public END,
                     updated_by = :updatedBy, updated_at = :updatedAt, version = version + 1
                 WHERE id = :id AND version = :expected
@@ -110,7 +112,10 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
         return updated.stream().findFirst();
     }
 
-    /** Chép data của phiên bản vào sơ đồ ngay trong CSDL; data chỉ đi lên app một lần để trả response. */
+    /**
+     * Chép nội dung của phiên bản (kèm hash của nó, B7) vào sơ đồ ngay trong CSDL; data chỉ đi lên app một lần để trả
+     * response. Snapshot tiếp theo khi chưa sửa gì trỏ lại đúng nội dung này thay vì lưu thêm một bản.
+     */
     @Override
     public Optional<Diagram> restoreContent(UUID diagramId, UUID versionId, UUID changedBy, Instant changedAt) {
         MapSqlParameterSource params = new MapSqlParameterSource()
@@ -120,8 +125,10 @@ public class DiagramRepositoryAdapter implements DiagramRepository {
                 .addValue("changedAt", timestamp(changedAt));
         List<Diagram> restored = jdbc.query("""
                 UPDATE diagrams d
-                SET data = v.data, version = d.version + 1, updated_by = :changedBy, updated_at = :changedAt
+                SET data = c.data, content_hash = c.hash, version = d.version + 1, updated_by = :changedBy,
+                    updated_at = :changedAt
                 FROM diagram_versions v
+                JOIN diagram_contents c ON c.diagram_id = v.diagram_id AND c.hash = v.content_hash
                 WHERE d.id = :id AND v.id = :versionId AND v.diagram_id = d.id
                 RETURNING d.id, d.title, d.diagram_type, d.data, d.version, d.is_public, d.owner_id, d.updated_by,
                           d.created_at, d.updated_at""", params, (rs, n) -> fullDiagram(rs));

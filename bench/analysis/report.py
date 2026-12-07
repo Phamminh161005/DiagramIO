@@ -32,9 +32,13 @@ QA_R1_LIMIT = 0.20            # W5 (B5): p95 của W2 trong lúc bão tăng khô
 STORM_KINDS = ("stuffing", "spray", "rush")
 STORM_OUTCOMES = ("ok", "rejected", "limited", "busy", "error")
 QA_P4_LIMIT = 0.20            # W6 (B6): p95 của W2 trong đợt xuất tăng không quá 20%, mọi yêu cầu xuất đều có file
+QA_ST1_LIMIT = 0.50           # WH (B7): dung lượng thêm vào cho mỗi phiên bản giảm ít nhất 50% so với cấu hình gốc
 EXPORT_OUTCOMES = ("done", "failed", "rejected", "timeout")
 EXPORT_KINDS = ("request", "poll", "download")
 RESTARTS = ("kill", "rolling")   # sự cố của W7 làm một instance khởi động lại (worker-kill của W6k thì không)
+VERSION_TABLES = ("diagram_versions", "diagram_contents")   # nơi lưu phiên bản (diagram_contents có từ B7)
+HISTORY_OPS = ("create", "put", "snapshot", "restore")
+HISTORY_SIZES = ("S", "M", "L")
 
 # Bảng màu phân loại theo thứ tự cố định (đã kiểm tra mù màu cho 3 màu đầu), mực chữ và nền biểu đồ
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
@@ -80,6 +84,10 @@ class Run:
         self.start = start_ms / 1000.0 if start_ms else None
         self.warmup = self.meta.get("warmup_s", 0)
         self.measure = self.meta.get("measure_s", 0)
+        # WH (B7) chạy tới khi xong việc, không theo MEASURE: pha đo kéo từ hết warm-up tới lúc lần lặp cuối xong
+        end_ms = self.value("history_end_ms", "max")
+        if self.workload == "wh" and end_ms and self.start is not None:
+            self.measure = max(0.0, end_ms / 1000.0 - self.start - self.warmup)
         self.proc = self._read_proc()
         self.prom = self._read_prom()
 
@@ -224,7 +232,9 @@ def run_metrics(run: Run) -> dict:
                # B6: số worker xuất sơ đồ và cách hạ ưu tiên của chúng. Phiên b6 chưa ghi worker_sched: khi đó worker
                # luôn chạy với nice WORKER_NICE, mặc định 10 (notebook không đổi)
                "workers": run.meta.get("workers") or 0,
-               "worker_sched": run.meta.get("worker_sched", "nice 10" if run.meta.get("workers") else None)}
+               "worker_sched": run.meta.get("worker_sched", "nice 10" if run.meta.get("workers") else None),
+               # B7: cấu hình riêng của CSDL (ALTER DATABASE, ví dụ nén LZ4) và CSDL mẫu đã chép
+               "db_settings": run.meta.get("db_settings"), "template": run.meta.get("template")}
     d = "http_req_duration{phase:measure}"
     count = run.value("http_reqs{phase:measure}", "count", 0) or 0
     m.update(count=count, p50=run.value(d, "med"), p95=run.value(d, "p(95)"), p99=run.value(d, "p(99)"),
@@ -327,12 +337,67 @@ def run_metrics(run: Run) -> dict:
                  w6_retried_jobs=ex.get("retried_jobs"), w6_jobs_per_min=ex.get("jobs_per_min"),
                  w6_cpu_worker=ex.get("cpu_worker_during"), w6_tomcat_busy_max=ex.get("tomcat_busy_max_during"))
 
+    m["storage"] = storage_metrics(run)
+    if m["storage"]:
+        st = m["storage"]
+        m.update(st_versions=st["versions"], st_contents=st["contents"], st_growth_mb=st["growth"] / 2**20,
+                 st_toast_mb=st["toast_growth"] / 2**20, st_bytes_per_version=st["bytes_per_version"])
+    m["history"] = history_metrics(run)
+    if m["history"]:
+        h = m["history"]
+        m.update(wh_diagrams=h["diagrams"], wh_failed=h["failed_diagrams"], wh_versions=h["versions"],
+                 wh_backups=h["backups"], wh_duration_s=h["duration_s"])
+
     if run.mode == "capacity":
         m["steps"] = capacity_steps(run)
         slo = num(run.config.get("sloP95Ms"), 100.0)
         m["slo_p95"] = slo
         m["capacity"] = capacity_of(m["steps"], slo)
     return m
+
+
+def table_sizes(path: Path) -> dict[str, dict]:
+    return {r["relname"]: {k: num(r[k]) for k in ("total_bytes", "heap_bytes", "toast_bytes")} for r in read_csv(path)}
+
+
+def storage_metrics(run: Run) -> dict | None:
+    """B7: phần tăng dung lượng của bảng phiên bản và bảng nội dung trong lần chạy, từ kích thước ngay trước k6 tới
+    sau khi app dừng (gồm TOAST và index), và số dòng thêm vào (pg_stat_user_tables, đặt về 0 ngay trước k6). None với
+    lần chạy chưa ghi kích thước trước (trước B7) hay không lưu phiên bản nào."""
+    before = table_sizes(run.dir / "pg_table_sizes_before.csv")
+    after = table_sizes(run.dir / "pg_table_sizes.csv")
+    inserted = {r["relname"]: num(r["n_tup_ins"]) for r in read_csv(run.dir / "pg_stat_user_tables.csv")}
+    versions = inserted.get("diagram_versions", 0)
+    if not before or not after or not versions:
+        return None
+    tables = {t: {k: after[t][k] - before.get(t, {}).get(k, 0) for k in after[t]} for t in VERSION_TABLES if t in after}
+    growth = sum(t["total_bytes"] for t in tables.values())
+    return {"versions": versions,
+            # Dòng thật sự thêm vào: INSERT ... ON CONFLICT DO NOTHING bỏ qua nội dung đã có không được đếm
+            "contents": inserted.get("diagram_contents", 0) if "diagram_contents" in after else None,
+            "tables": tables, "growth": growth, "toast_growth": sum(t["toast_bytes"] for t in tables.values()),
+            "bytes_per_version": growth / versions,
+            "size_before": sum(before.get(t, {}).get("total_bytes", 0) for t in VERSION_TABLES),
+            "size_after": sum(after[t]["total_bytes"] for t in tables)}
+
+
+def history_metrics(run: Run) -> dict | None:
+    """WH (B7): công việc đã làm (sơ đồ xong, hỏng, phiên bản lưu, sao lưu khi khôi phục, byte data gửi lên) và độ
+    trễ theo thao tác và cỡ sơ đồ trong pha đo."""
+    cfg = run.config.get("history")
+    if not cfg:
+        return None
+    h = {"config": cfg, "duration_s": run.warmup + run.measure}
+    for key in ("diagrams", "failed_diagrams", "versions", "backups", "put_bytes"):
+        h[key] = run.value(f"history_{key}", "count", 0) or 0
+    h["ops"] = {}
+    for op in HISTORY_OPS:
+        for size in HISTORY_SIZES:
+            name = f"http_req_duration{{phase:measure,op:{op},size:{size}}}"
+            if run.value(name, "count"):
+                h["ops"][(op, size)] = {"count": run.value(name, "count"), "p50": run.value(name, "med"),
+                                        "p95": run.value(name, "p(95)")}
+    return h
 
 
 def event_windows(run: Run, at: float, duration: float, slot: int) -> dict:
@@ -576,6 +641,17 @@ def validity(m: dict) -> list[str]:
     missing = exports["config"]["count"] - exports["kinds"]["request"]["count"] if exports else 0
     if missing > 0:
         issues.append(f"{missing:.0f} yêu cầu xuất không gửi được (thiếu VU)")
+    # WH: dung lượng chỉ so được khi mọi cấu hình làm đúng cùng một việc (mọi sơ đồ đi hết lịch sử)
+    history = m.get("history")
+    if history:
+        if history["failed_diagrams"]:
+            issues.append(f"{history['failed_diagrams']:.0f} sơ đồ dừng giữa chừng vì request lỗi (xem k6.log)")
+        elif history["diagrams"] < history["config"]["diagrams"]:
+            issues.append(f"chỉ xong {history['diagrams']:.0f}/{history['config']['diagrams']} sơ đồ "
+                          "(hết HISTORY_MAX_DURATION?)")
+        if not history["ops"]:
+            # Dung lượng vẫn đúng (tính cả lần chạy), chỉ thiếu độ trễ
+            issues.append("xong trước khi hết warm-up, không có độ trễ (tăng HISTORY_DIAGRAMS hoặc giảm WARMUP)")
     return issues
 
 
@@ -1179,6 +1255,153 @@ def export_section(runs: list[dict], configs: list[str], plt, charts_dir: Path) 
     return lines
 
 
+# ----------------------------------------------------------------------------- dung lượng phiên bản (WH, B7)
+
+def chart_storage(plt, out: Path, runs: list[dict], configs: list[str]) -> str:
+    shown = [c for c in configs if any(m["config"] == c for m in runs)]
+    parts = {t: [] for t in VERSION_TABLES}
+    for cfg in shown:
+        ms = [m for m in runs if m["config"] == cfg]
+        for t in VERSION_TABLES:
+            s = spread([m["storage"]["tables"].get(t, {}).get("total_bytes", 0) / 2**20 for m in ms])
+            parts[t].append(s[0] if s else 0)
+    fig, ax = plt.subplots(figsize=(max(6.0, 1.1 * len(shown) + 2.5), 4.2))
+    bottom = [0.0] * len(shown)
+    for k, t in enumerate(VERSION_TABLES):
+        ax.bar(range(len(shown)), parts[t], bottom=bottom, color=SERIES[k], edgecolor=SURFACE, linewidth=2,
+               label=t, width=0.6)
+        bottom = [b + v for b, v in zip(bottom, parts[t])]
+    for x, total in enumerate(bottom):
+        ax.annotate(f"{total:.0f} MB", (x, total), textcoords="offset points", xytext=(0, 4), ha="center",
+                    color=INK_2, fontsize=9)
+    ax.set_xticks(range(len(shown)))
+    ax.set_xticklabels(shown)
+    ax.grid(axis="x", visible=False)
+    ax.set_ylabel("Dung lượng tăng thêm (MB, gồm TOAST và index)")
+    ax.set_title("WH: dung lượng lưu phiên bản tăng thêm", loc="left")
+    # Chỗ trống phía trên cho nhãn tổng và chú thích một hàng, không đè lên cột
+    ax.set_ylim(0, 1.3 * max(bottom + [1.0]))
+    ax.legend(loc="upper center", ncol=len(VERSION_TABLES))
+    name = "storage_wh.png"
+    fig.tight_layout()
+    fig.savefig(out / name, dpi=130)
+    plt.close(fig)
+    return name
+
+
+def migration_lines(session: Path) -> list[str]:
+    """CSDL mẫu riêng của jar có migration mới hơn (migrate_template.sh): migration nào, mất bao lâu, bảng phiên bản
+    trước và sau."""
+    files = sorted(session.glob("template-*.txt"))
+    if not files:
+        return []
+    lines = ["Migration trên CSDL mẫu: jar mới hơn chạy migration của nó một lần trên bản chép của CSDL mẫu chung "
+             "(`bench/kaggle/migrate_template.sh`), thời gian khởi động gồm cả migration; bảng phiên bản là "
+             "`diagram_versions` cộng `diagram_contents`, sau `VACUUM`.", ""]
+    for f in files:
+        cfg = f.stem.removeprefix("template-")
+        part, head, sizes = "head", [], {"before": {}, "after": {}}
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if line.startswith("## "):
+                part = "before" if "trước" in line else "after"
+            elif part == "head" and line.strip() and not line.startswith("#"):
+                head.append(line.strip())
+            elif part != "head" and len(line.split()) == 2:
+                table, size = line.split()
+                sizes[part][table] = num(size)
+        version = lambda part: sum(sizes[part].get(t, 0) for t in VERSION_TABLES) / 2**20   # noqa: E731
+        total = lambda part: sum(sizes[part].values()) / 2**20   # noqa: E731
+        lines.append(f"- {cfg}: {'; '.join(head)}. Bảng phiên bản {version('before'):.1f} MB → "
+                     f"{version('after'):.1f} MB, cả CSDL {total('before'):.1f} MB → {total('after'):.1f} MB.")
+    lines.append("")
+    return lines
+
+
+def storage_section(session: Path, runs: list[dict], configs: list[str], plt, charts_dir: Path) -> list[str]:
+    base = configs[0]
+    wh = [m for m in runs if m.get("history")]
+    lines = ["## Dung lượng phiên bản (B7, QA-ST1)", ""]
+    if wh:
+        h = wh[0]["history"]["config"]
+        restore = (f", khôi phục một phiên bản cũ hơn sau mỗi {h['restoreEvery']} vòng (server tự lưu trạng thái ngay "
+                   "trước đó thành một phiên bản sao lưu)" if h["restoreEvery"] else "")
+        lines += [f"WH sinh lịch sử qua API: {h['diagrams']} sơ đồ mới (80% S, 18% M, 2% L như dữ liệu chuẩn), mỗi sơ "
+                  f"đồ {h['rounds']} vòng \"sửa khoảng {100 * h['edit']:.0f}% số node bằng PUT rồi lưu phiên bản\""
+                  f"{restore}. Mọi cấu hình nhận đúng cùng một chuỗi nội dung (seed {h['seed']}).", ""]
+    lines += ["Dung lượng là phần tăng của `diagram_versions` cộng `diagram_contents` (gồm TOAST và index) từ ngay "
+              "trước k6 tới sau khi app dừng; phiên bản, nội dung là số dòng thật sự thêm vào hai bảng đó "
+              f"(`pg_stat_user_tables`). Cột \"so với {base}\" so byte cho mỗi phiên bản (W2, W3 chạy theo thời gian "
+              f"nên số phiên bản mỗi cấu hình hơi khác nhau). QA-ST1: WH thêm ít hơn {base} ít nhất "
+              f"{100 * QA_ST1_LIMIT:.0f}% byte cho mỗi phiên bản. Trung vị (min–max) qua các lần lặp.", "",
+              "| Kịch bản | Cấu hình | Phiên bản thêm | Nội dung thêm | Tăng `diagram_versions` (MB) | "
+              f"Tăng `diagram_contents` (MB) | Tổng tăng (MB) | Trong đó TOAST (MB) | KB/phiên bản | So với {base} | "
+              "QA-ST1 |",
+              "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for workload in sorted({m["workload"] for m in runs}, key=lambda w: (w != "wh", w)):
+        base_ms = [m for m in runs if m["workload"] == workload and m["config"] == base]
+        base_bpv = (spread([m["storage"]["bytes_per_version"] for m in base_ms]) or (None,))[0]
+        for cfg in configs:
+            ms = [m for m in runs if m["workload"] == workload and m["config"] == cfg]
+            if not ms:
+                continue
+            s = lambda f: spread([f(m["storage"]) for m in ms])   # noqa: E731
+            table = lambda t: s(lambda st: st["tables"][t]["total_bytes"] / 2**20 if t in st["tables"] else None)   # noqa: E731
+            bpv = s(lambda st: st["bytes_per_version"])
+            change, verdict = "–", "–"
+            if base_bpv and cfg != base:
+                ratios = [m["storage"]["bytes_per_version"] / base_bpv - 1 for m in ms]
+                change = fmt(spread([100 * r for r in ratios]), 0, "%")
+                if workload == "wh":
+                    passed = [-r >= QA_ST1_LIMIT for r in ratios]
+                    verdict = ("đạt" if all(passed) else "không đạt" if not any(passed)
+                               else f"đạt {sum(passed)}/{len(passed)} lần")
+            lines.append(f"| {workload_name(workload)} | {cfg} | {fmt(s(lambda st: st['versions']), 0)} | "
+                         f"{fmt(s(lambda st: st['contents']), 0)} | {fmt(table('diagram_versions'))} | "
+                         f"{fmt(table('diagram_contents'))} | {fmt(s(lambda st: st['growth'] / 2**20))} | "
+                         f"{fmt(s(lambda st: st['toast_growth'] / 2**20))} | "
+                         f"{fmt(None if bpv is None else tuple(v / 1024 for v in bpv))} | {change} | {verdict} |")
+    lines.append("")
+    if wh:
+        lines += ["WH: công việc (sơ đồ xong / dừng giữa chừng, phiên bản người dùng lưu, phiên bản sao lưu khi khôi "
+                  "phục, data gửi lên bằng PUT), thời gian từ đầu kịch bản tới khi lần lặp cuối xong và throughput "
+                  "(sau warm-up).", "",
+                  "| Cấu hình | Sơ đồ xong / dừng | Phiên bản lưu | Sao lưu khi khôi phục | Data PUT (MB) | Thời gian (s) | "
+                  "Throughput (req/s) | CPU app | CPU PostgreSQL |",
+                  "|---|---|---|---|---|---|---|---|---|"]
+        for cfg in configs:
+            ms = [m for m in wh if m["config"] == cfg]
+            if not ms:
+                continue
+            g = lambda key: spread([m["history"][key] for m in ms])   # noqa: E731
+            lines.append(f"| {cfg} | {fmt(g('diagrams'), 0)} / {fmt(g('failed_diagrams'), 0)} | {fmt(g('versions'), 0)} | "
+                         f"{fmt(g('backups'), 0)} | {fmt(spread([m['history']['put_bytes'] / 2**20 for m in ms]), 0)} | "
+                         f"{fmt(g('duration_s'), 0)} | {fmt(spread([m.get('rps') for m in ms]), 0)} | "
+                         f"{fmt(spread([m.get('cpu_app') for m in ms]), 2)} | "
+                         f"{fmt(spread([m.get('cpu_db') for m in ms]), 2)} |")
+        shown = [c for c in configs if any(m["config"] == c for m in wh)]
+        lines += ["", "WH: p50 / p95 theo thao tác và cỡ sơ đồ (ms, trung vị qua các lần lặp, sau warm-up). PUT gửi cả "
+                  "data; lưu phiên bản và khôi phục chép data trong CSDL, khôi phục trả data về. WH là tải đóng chạy "
+                  "hết tốc độ và k6 dựng lại JSON (tới 1 MB) ở mỗi vòng sửa, nên k6 có thể là nút thắt (xem kiểm tra "
+                  "tính hợp lệ); độ trễ chính để so giữa các cấu hình là W3.", "",
+                  "| Thao tác | Cỡ | " + " | ".join(shown) + " |", "|---|---|" + "---|" * len(shown)]
+        for op in HISTORY_OPS:
+            for size in HISTORY_SIZES:
+                cells = []
+                for cfg in shown:
+                    ops = [m["history"]["ops"].get((op, size)) for m in wh if m["config"] == cfg]
+                    ops = [o for o in ops if o]
+                    p50 = spread([o["p50"] for o in ops])
+                    p95 = spread([o["p95"] for o in ops])
+                    cells.append(f"{fmt(p50 and p50[0])} / {fmt(p95 and p95[0])}" if ops else "–")
+                if any(c != "–" for c in cells):
+                    lines.append(f"| {op} | {size} | " + " | ".join(cells) + " |")
+        lines.append("")
+        if plt:
+            lines += [f"![Dung lượng WH](charts/{chart_storage(plt, charts_dir, wh, configs)})", ""]
+    lines += migration_lines(session)
+    return lines
+
+
 # ----------------------------------------------------------------------------- báo cáo
 
 def env_summary(session: Path) -> list[str]:
@@ -1234,6 +1457,9 @@ def write_report(session: Path, metrics: list[dict]) -> Path:
                 if workers:
                     sched = f" ({workers['worker_sched']})" if workers.get("worker_sched") else ""
                     args += f"; {workers['workers']} worker xuất sơ đồ{sched}"
+                tuned = next((m for m in metrics if m["config"] == cfg and m.get("db_settings")), None)
+                if tuned:
+                    args += f"; CSDL đặt `{tuned['db_settings']}`"
                 lines.append(f"- Cấu hình {cfg}: `{ref}` (commit `{sha[:10]}`){args}")
     explain_lines = explain_tables(session)
     manifest_path = session / "manifest.json"
@@ -1395,6 +1621,10 @@ def write_report(session: Path, metrics: list[dict]) -> Path:
     if export_runs:
         lines += export_section(export_runs, configs, plt, charts_dir)
 
+    storage_runs = [m for m in usable if m.get("storage")]
+    if storage_runs:
+        lines += storage_section(session, storage_runs, configs, plt, charts_dir)
+
     profiled = [m for m in metrics if m["profiled"]]
     if profiled:
         lines += ["## Flame graph CPU", "", "Lấy ở giữa pha đo, lần chạy riêng không tính vào số liệu ở trên.", ""]
@@ -1441,7 +1671,9 @@ def write_summary_csv(session: Path, metrics: list[dict]) -> Path:
               "w5_sut_busy_during",
               "w6_p95_before", "w6_p95_during", "w6_p95_after", "w6_increase", "w6_slot_increase", "w6_done",
               "w6_requested", "w6_duration_p50", "w6_duration_p95", "w6_duration_max", "w6_queued_max", "w6_render_p50",
-              "w6_retried_jobs", "w6_jobs_per_min", "w6_cpu_worker", "w6_tomcat_busy_max"]
+              "w6_retried_jobs", "w6_jobs_per_min", "w6_cpu_worker", "w6_tomcat_busy_max",
+              "st_versions", "st_contents", "st_growth_mb", "st_toast_mb", "st_bytes_per_version",
+              "wh_diagrams", "wh_failed", "wh_versions", "wh_backups", "wh_duration_s"]
     path = session / "summary.csv"
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")

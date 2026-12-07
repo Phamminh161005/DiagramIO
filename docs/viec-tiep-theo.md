@@ -57,7 +57,7 @@ Các ADR còn lại đọc khi làm tới phần liên quan (danh sách ở [m�
 Những gì còn thiếu so với [checklist của kế hoạch](ke-hoach-pha-2.md#9-checklist):
 
 - [ ] Số đo Kaggle của B7 (ma trận `b7`).
-- [ ] `ArchitectureTest` mở rộng; `AGENTS.md` cập nhật quy tắc pha 2.
+- [x] `ArchitectureTest` mở rộng; `AGENTS.md` cập nhật quy tắc pha 2. Xem [quy tắc](../AGENTS.md#architecture) và [kiểm thử](../src/test/java/com/diagramio/ArchitectureTest.java).
 - [ ] Lượt đo cuối C0 so với C-final trong cùng một phiên Kaggle.
 - [ ] `docs/pha-2/kien-truc.md` (chưa có file), luồng mới trong `luong-nghiep-vu.md`, rà lại `openapi.yaml`, README mục Pha 2.
 - [ ] Notebook Kaggle công khai, link trong README.
@@ -119,7 +119,7 @@ Chi tiết cách chạy (từ IDE, nhiều instance sau Nginx, worker) ở [READ
 | # | Việc | Bắt buộc | Thời gian ước | Phụ thuộc |
 |---|---|---|---|---|
 | 1 | Phiên Kaggle `b7`, điền kết quả B7 | Có | 2,5-3 giờ máy chạy + nửa ngày viết | Không |
-| 2 | Quy tắc pha 2 trong `AGENTS.md`, mở rộng `ArchitectureTest` | Có | Nửa ngày | Không |
+| 2 | Quy tắc pha 2 trong `AGENTS.md`, mở rộng `ArchitectureTest` (đã xong) | Có | Nửa ngày | Không |
 | 3 | Lượt đo cuối C0 so với C-final | Có | 1 ngày chuẩn bị + 4-5 giờ máy chạy + 1 ngày viết | Việc 1 (và việc 6 nếu làm B8) |
 | 4 | Tài liệu kết thúc: `kien-truc.md`, luồng mới, OpenAPI, README | Có | 2-3 ngày | Việc 3 cho bảng kết quả tổng |
 | 5 | Notebook Kaggle công khai | Có | 1 giờ | Việc 3 |

@@ -15,7 +15,9 @@
 
 ## Architecture
 
-- Phase 1 is a baseline: prefer the simplest approach that works. Do not add complex logic, premature optimization, or extra abstractions.
+- Prefer the simplest approach that works. Add an optimization only when benchmark measurements show the problem and quantify the effect of the change (`bench/`, ADR-0001). Record the decision in an ADR.
+- Implement cross-cutting concerns such as caching, rate limiting and bulkheads as decorators or adapters around domain ports. Domain services use those ports.
+- Run external side effects from a database write, including cache updates, pub/sub notifications and event publication, after commit. Keep the pre-write share-token cache marker required below.
 - Use three layers: API -> Business (domain) -> Data access (infrastructure). Dependencies point inward only.
 
 | Layer | Package | May use |
@@ -27,7 +29,7 @@
 
 - The business layer must NOT import any web framework or database library (no Spring, `jakarta.persistence`, Hibernate, Servlet). No `@Service`, `@Transactional`, `@Entity`, or `ResponseEntity` in `domain`. Register domain services as beans in `config`.
 - The API layer calls domain services only, never `infrastructure` directly.
-- `ArchitectureTest` enforces these rules; keep it green.
+- Keep `ArchitectureTest` green. It checks layer dependencies, API dependencies on authentication and repositories, and BCrypt usage.
 - Authentication is done once in a security filter (JWT or `X-Share-Token`), not repeated in each endpoint.
 - Controllers receive the caller as a method parameter, resolved by `CallerArgumentResolver`: `Caller caller` for diagram, version and public endpoints (anonymous when there is no login or link), or `@CurrentUser UUID userId` for endpoints that need an account (401 otherwise). Never read `Authentication` or use `@AuthenticationPrincipal` in a controller.
 - Services check diagram permissions only through `DiagramAccess` (`VIEW`, `VIEW_HISTORY`, `EDIT`, `MANAGE`): 404 if missing, 401 if the caller has neither an account nor a link to that diagram, 403 otherwise. Do not write `caller.canX(...)` checks or throw access exceptions by hand in services.
@@ -46,7 +48,7 @@
 
 - Build the backend REST API for an online UML and ERD diagram service.
 - Keep the current phase focused on account management, diagram storage, access control, sharing, version history, and restoration.
-- Do not implement frontend/canvas editing, real-time collaboration through WebSocket/CRDT/OT, third-party OAuth, or email password recovery.
+- Keep frontend/canvas editing, third-party OAuth, email password recovery, CRDT and OT out of scope. WebSocket is reserved for the optional B8 operation-based collaboration feature.
 - Diagram export to PNG, SVG, PDF, and JSON is the phase-2 capability B6 (scope change recorded in ADR-0008): a queued job rendered by a separate worker process. The synchronous `GET /api/v1/diagrams/{id}/export` exists only to measure the difference (`diagramio.export.mode=sync`); keep both behind that switch.
 
 ## API Contract

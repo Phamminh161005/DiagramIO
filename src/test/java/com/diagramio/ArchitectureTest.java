@@ -1,11 +1,18 @@
 package com.diagramio;
 
+import static com.tngtech.archunit.base.DescribedPredicate.describe;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
+import com.diagramio.api.CallerArgumentResolver;
+import com.diagramio.infrastructure.security.BCryptPasswordHasher;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.web.bind.annotation.RestController;
 
 /** Kiểm tra kiến trúc 3 tầng: API -> Nghiệp vụ (domain) -> Truy cập dữ liệu (infrastructure). */
 class ArchitectureTest {
@@ -22,6 +29,8 @@ class ArchitectureTest {
                         "jakarta.persistence..",
                         "jakarta.servlet..",
                         "org.hibernate..",
+                        "java.sql..",
+                        "javax.sql..",
                         "com.github.benmanes.caffeine..",
                         "io.lettuce..",
                         "io.micrometer..",
@@ -54,6 +63,46 @@ class ArchitectureTest {
     void infrastructureKhongGoiApi() {
         noClasses().that().resideInAPackage("..infrastructure..")
                 .should().dependOnClassesThat().resideInAPackage("..api..")
+                .check(classes);
+    }
+
+    @Test
+    void chiCallerArgumentResolverTrongApiDocAuthentication() {
+        noClasses().that().resideInAPackage("..api..")
+                .and().doNotHaveFullyQualifiedName(CallerArgumentResolver.class.getName())
+                .should().dependOnClassesThat().areAssignableTo(Authentication.class)
+                .check(classes);
+    }
+
+    @Test
+    void controllerKhongDungAuthenticationPrincipal() {
+        noClasses().that().resideInAPackage("..api..")
+                .and().areAnnotatedWith(RestController.class)
+                .should().dependOnClassesThat().haveFullyQualifiedName(AuthenticationPrincipal.class.getName())
+                .check(classes);
+    }
+
+    @Test
+    void apiKhongPhuThuocRepositoryCuaDomain() {
+        noClasses().that().resideInAPackage("..api..")
+                .should().dependOnClassesThat(describe("là interface Repository của domain",
+                        type -> type.isInterface()
+                                && type.getName().startsWith("com.diagramio.domain.")
+                                && type.getSimpleName().endsWith("Repository")))
+                .check(classes);
+    }
+
+    @Test
+    void bcryptPasswordHasherChiDuocDungBoiConfigVaInfrastructureSecurity() {
+        noClasses().that().resideOutsideOfPackages("com.diagramio.config..", "com.diagramio.infrastructure.security..")
+                .should().dependOnClassesThat().haveFullyQualifiedName(BCryptPasswordHasher.class.getName())
+                .check(classes);
+    }
+
+    @Test
+    void chiBcryptPasswordHasherDungBcryptPasswordEncoder() {
+        noClasses().that().doNotHaveFullyQualifiedName(BCryptPasswordHasher.class.getName())
+                .should().dependOnClassesThat().areAssignableTo(BCryptPasswordEncoder.class)
                 .check(classes);
     }
 }

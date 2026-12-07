@@ -7,6 +7,8 @@ DiagramIO là backend REST API (JSON) cho một web vẽ sơ đồ UML và ERD t
 - **Pha 1:** baseline, ưu tiên chạy đúng và đơn giản.
 - **Pha 2:** cải tiến kiến trúc theo [kế hoạch pha 2](docs/ke-hoach-pha-2.md). Mỗi cải tiến xuất phát từ số đo của hệ thống, có số đo trước và sau trên cùng một cấu hình Kaggle CPU, và có một ADR ghi lại lý do ([docs/adr/](docs/adr/)). Tiến độ ở [mục 7](#7-pha-2-tiến-độ-và-kết-quả).
 
+> **Thành viên làm tiếp pha 2:** đọc [docs/viec-tiep-theo.md](docs/viec-tiep-theo.md) trước: hiện trạng, các việc còn lại theo thứ tự ưu tiên, từng bước và tiêu chí hoàn thành.
+
 | Thành viên | Mã sinh viên | Phụ trách |
 |---|---|---|
 | Lê Hoàng Việt | 23020169 | Toàn bộ pha 2: phép đo hiệu năng (M0), tối ưu truy cập dữ liệu (B1), cache hai tầng và HTTP conditional request (B2), cache xác thực link chia sẻ (B3), rà soát và gia cố, nhiều instance sau Nginx và tắt máy êm (B4), bảo vệ phần đăng nhập (B5), xuất sơ đồ qua hàng đợi và worker riêng (B6), lưu phiên bản theo nội dung (B7), CI, đóng gói |
@@ -373,7 +375,7 @@ Số đo pha 1 (Locust trên Kaggle, commit `ca41f27`) được giữ trong [doc
 
 ## 7. Pha 2: tiến độ và kết quả
 
-Kế hoạch chi tiết: [docs/ke-hoach-pha-2.md](docs/ke-hoach-pha-2.md).
+Kế hoạch chi tiết: [docs/ke-hoach-pha-2.md](docs/ke-hoach-pha-2.md). Các việc còn lại và cách làm: [docs/viec-tiep-theo.md](docs/viec-tiep-theo.md).
 
 | Phần | Bài toán | Trạng thái | ADR |
 |---|---|---|---|
@@ -406,6 +408,7 @@ Kết quả không phụ thuộc phần cứng (đo bằng test, sơ đồ 50 KB
 
 - [docs/openapi.yaml](docs/openapi.yaml): đặc tả API dạng OpenAPI 3.1. Xem trực quan bằng cách mở file trong [Swagger Editor](https://editor.swagger.io) (File, Import file) hoặc extension OpenAPI của VS Code.
 - [docs/luong-nghiep-vu.md](docs/luong-nghiep-vu.md): flowchart các luồng xác thực, phân quyền, cập nhật sơ đồ, phiên bản, chia sẻ và xuất sơ đồ.
+- [docs/viec-tiep-theo.md](docs/viec-tiep-theo.md): bàn giao, các việc còn lại của pha 2 (phiên Kaggle `b7`, lượt đo cuối, tài liệu, B8 tùy chọn) và cách làm từng việc.
 - [docs/ke-hoach-pha-2.md](docs/ke-hoach-pha-2.md): kế hoạch pha 2; [docs/pha-2/danh-gia-hien-trang.md](docs/pha-2/danh-gia-hien-trang.md): đánh giá hiện trạng và số đo C0.
 - [docs/adr/](docs/adr/): ADR-0001 (phương pháp đo), ADR-0002 (truy cập dữ liệu), ADR-0003 (cache hai tầng, ETag), ADR-0004 (cache token chia sẻ), ADR-0005 (rà soát và gia cố), ADR-0006 (nhiều instance, sẵn sàng), ADR-0007 (bảo vệ đăng nhập), ADR-0008 (xuất sơ đồ bất đồng bộ), ADR-0009 (lưu phiên bản theo nội dung).
 - [bench/README.md](bench/README.md): cách chạy bộ đo trên Kaggle và trên máy.

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import net.ttddyy.dsproxy.ExecutionInfo;
 import net.ttddyy.dsproxy.QueryInfo;
@@ -32,6 +33,9 @@ final class JdbcTrafficRecorder {
     private static final Set<String> VALUE_GETTERS = Set.of("getString", "getNString", "getObject", "getBytes",
             "getInt", "getLong", "getShort", "getByte", "getBoolean", "getDouble", "getFloat", "getBigDecimal",
             "getTimestamp", "getDate", "getTime", "getArray");
+
+    /** Lệnh UPDATE trong một câu WITH: không khớp tên cột (updated_at) hay khóa dòng (FOR UPDATE). */
+    private static final Pattern DML_UPDATE = Pattern.compile("(?<!\\bfor\\s)\\bupdate\\s+\\w");
 
     /** Lưu lượng JDBC của một request. */
     record Traffic(int selects, int inserts, int updates, int deletes, int others, int commits, int rollbacks,
@@ -114,7 +118,18 @@ final class JdbcTrafficRecorder {
     private void countStatement(String query) {
         sql.add(query);
         String head = query.stripLeading().toLowerCase(Locale.ROOT);
-        if (head.startsWith("select") || head.startsWith("with")) {
+        if (head.startsWith("with")) {
+            // Câu WITH có INSERT, UPDATE hay DELETE (data-modifying CTE, như snapshot của B7) là một câu ghi
+            if (head.contains("insert into")) {
+                inserts++;
+            } else if (DML_UPDATE.matcher(head).find()) {
+                updates++;
+            } else if (head.contains("delete from")) {
+                deletes++;
+            } else {
+                selects++;
+            }
+        } else if (head.startsWith("select")) {
             selects++;
         } else if (head.startsWith("insert")) {
             inserts++;

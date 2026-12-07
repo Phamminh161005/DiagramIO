@@ -48,10 +48,26 @@ rm -rf "$logdir"
 # ---- 3. Nạp dữ liệu bằng COPY (định dạng text, đúng thứ tự cột gen.py ghi ra)
 log "Nạp dữ liệu vào $DB_TEMPLATE"
 started=$(date +%s)
+# Từ B7 (V7, ADR-0009) data của phiên bản nằm ở diagram_contents, mỗi nội dung khác nhau của một sơ đồ một dòng: nạp
+# phiên bản vào một bảng tạm rồi chuyển sang như migration V7 (hash dạng text của jsonb). Sơ đồ để content_hash NULL
+# như dữ liệu ghi trước B7.
+if [ "$(pg_bench -d "$DB_TEMPLATE" -At -c "SELECT to_regclass('public.diagram_contents') IS NOT NULL")" = t ]; then
+  versions_sql="CREATE UNLOGGED TABLE bench_versions (id uuid, diagram_id uuid, version_number int, data jsonb,
+    note varchar(255), created_by uuid, created_at timestamptz);
+\\copy bench_versions FROM '$DATASET_DIR/csv/diagram_versions.tsv'
+WITH v AS (SELECT *, sha256(convert_to(data::text, 'UTF8')) AS hash FROM bench_versions),
+c AS (INSERT INTO diagram_contents (diagram_id, hash, data) SELECT diagram_id, hash, data FROM v
+      ON CONFLICT (diagram_id, hash) DO NOTHING)
+INSERT INTO diagram_versions (id, diagram_id, version_number, content_hash, note, created_by, created_at)
+SELECT id, diagram_id, version_number, hash, note, created_by, created_at FROM v;
+DROP TABLE bench_versions;"
+else
+  versions_sql="\\copy diagram_versions (id, diagram_id, version_number, data, note, created_by, created_at) FROM '$DATASET_DIR/csv/diagram_versions.tsv'"
+fi
 pg_bench -d "$DB_TEMPLATE" << EOF
 \\copy users (id, username, email, password_hash, created_at, updated_at) FROM '$DATASET_DIR/csv/users.tsv'
 \\copy diagrams (id, title, diagram_type, data, version, is_public, owner_id, updated_by, created_at, updated_at) FROM '$DATASET_DIR/csv/diagrams.tsv'
-\\copy diagram_versions (id, diagram_id, version_number, data, note, created_by, created_at) FROM '$DATASET_DIR/csv/diagram_versions.tsv'
+$versions_sql
 \\copy diagram_shares (id, diagram_id, share_token, role, created_at) FROM '$DATASET_DIR/csv/diagram_shares.tsv'
 EOF
 pg_admin -d "$DB_TEMPLATE" -c "CREATE EXTENSION IF NOT EXISTS pg_prewarm"

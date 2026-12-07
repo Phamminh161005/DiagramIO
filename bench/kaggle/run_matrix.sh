@@ -2,7 +2,7 @@
 # Chạy một ma trận đo trọn vẹn trong một phiên: ghi cấu hình máy, build jar từng cấu hình, tạo CSDL mẫu,
 # chạy mọi phép đo (lặp REPS lần, xen kẽ các cấu hình trong mỗi vòng), cuối cùng tổng hợp báo cáo.
 #
-#   bash bench/kaggle/run_matrix.sh [b12|b3|b4|b4r|b5|b6|tune|m0|quick]
+#   bash bench/kaggle/run_matrix.sh [b12|b3|b4|b4r|b5|b6|b6r|b7|tune|m0|quick]
 #
 # b12    C0 (v2.0-m0), C1 (B1, tag v2.1-b1), C2 (B2, cache Caffeine), C3 (B2, Caffeine + Redis): W1, W2, W3 và
 #        EXPLAIN của C0, C1; mỗi phép đo 3 lần, khoảng 6,5-7 giờ trên Kaggle (REPS=2: 4,7 giờ ở phiên 20261126)
@@ -31,6 +31,12 @@
 # b6r    đo lại B6 với worker hạ ưu tiên bằng SCHED_IDLE thay vì nice 10 (phiên b6: nice 10 vẫn làm p95 của API trong đợt
 #        xuất tăng 64% với 1 worker, 100% với 2). Cùng W6 như b6. C6: 1 worker nice 10 (mốc trong cùng phiên); C6i:
 #        1 worker SCHED_IDLE; C6w2i: 2 worker SCHED_IDLE. Mỗi phép đo 2 lần, khoảng 1 giờ
+# b7     lưu phiên bản theo nội dung (B7, ADR-0009): C6 (v2.6.1, mỗi phiên bản một bản sao data) so với C7 (khử trùng
+#        lặp theo hash, nén pglz như trước) và C7z (như C7, CSDL nén giá trị mới bằng LZ4: ALTER DATABASE ... SET
+#        default_toast_compression). WH sinh lịch sử 1.000 sơ đồ × 50 vòng sửa 2% rồi lưu, khôi phục sau mỗi 5 vòng
+#        (QA-ST1: dung lượng bảng phiên bản), W3 (độ trễ lưu, khôi phục, xem phiên bản trên sơ đồ lớn), W2 400 req/s ở
+#        C6, C7 (không chậm đi ở kịch bản chính). CSDL mẫu của C7, C7z chạy migration V7 một lần (migrate_template.sh,
+#        thời gian ghi ở template-C7.txt). Mỗi phép đo 2 lần, khoảng 2,5 giờ
 # tune   tinh chỉnh runtime của B1, mỗi lần một biến: pool Hikari 10 (mặc định) / 20, virtual threads; W2
 #
 # Warm-up 180 giây từ b3 trở đi: phiên b12 (60 giây) cho thấy JIT còn chạy suốt phút đầu của pha đo (CPU app ở
@@ -43,8 +49,11 @@
 # Mỗi cấu hình là một git ref (REF_<cấu hình>) cộng tham số cho app (ARGS_<cấu hình>), số instance sau Nginx
 # (INSTANCES_<cấu hình>, 0 = một app nghe thẳng), heap mỗi instance (HEAP_<cấu hình>: split = chia đều JVM_HEAP,
 # hoặc một kích thước như 2g), số worker xuất sơ đồ (WORKERS_<cấu hình>, B6) và cách hạ ưu tiên của chúng
-# (WORKER_SCHED_<cấu hình>: nice | idle, xem env.sh); các biến này ghi đè giá trị mặc định của ma trận. Cùng một ref
-# chỉ build một lần (C2, C3 dùng chung một file jar, khác chế độ cache).
+# (WORKER_SCHED_<cấu hình>: nice | idle, xem env.sh) và cấu hình của CSDL cho lần chạy (DB_SETTINGS_<cấu hình>: các cặp
+# tên=giá_trị cách nhau bằng dấu cách, áp bằng ALTER DATABASE trước khi app khởi động); các biến này ghi đè giá trị
+# mặc định của ma trận. Cùng một ref chỉ build một lần (C2, C3 dùng chung một file jar, khác chế độ cache).
+# MIGRATE_TEMPLATES=1 (mặc định ở b7): jar khác jar của cấu hình đầu tiên có CSDL mẫu riêng đã chạy migration của nó,
+# thay vì chạy migration ở đầu mỗi lần đo.
 # Một dòng của PLAN có thể kèm ONLY=<cấu hình>[,<cấu hình>...]: chỉ chạy ở các cấu hình đó (W7 chỉ có nghĩa khi có
 # nhiều instance).
 # Biến môi trường khác: REPS, SCALE, WARMUP, MEASURE, RESULTS_DIR.
@@ -55,7 +64,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
 matrix=${1:-b12}
 declare -A DEFAULT_REF=() DEFAULT_ARGS=() DEFAULT_INSTANCES=() DEFAULT_HEAP=() DEFAULT_WORKERS=()
-declare -A DEFAULT_WORKER_SCHED=()
+declare -A DEFAULT_WORKER_SCHED=() DEFAULT_DB_SETTINGS=()
 EXPLAIN=()
 case "$matrix" in
   b12)
@@ -169,6 +178,22 @@ case "$matrix" in
     PLAN=("w6 fixed 400 WARMUP_RAMP=90 EXPORT_COUNT=30 EXPORT_AT=60 EXPORT_SPREAD=10 EXPORT_WINDOW=60")
     PROFILE_PLAN=()
     ;;
+  b7)
+    CONFIGS=(C6 C7 C7z)
+    DEFAULT_REF=([C6]=v2.6.1)
+    DEFAULT_ARGS=([C6]="--diagramio.cache.mode=two-level" [C7]="--diagramio.cache.mode=two-level"
+                  [C7z]="--diagramio.cache.mode=two-level")
+    DEFAULT_INSTANCES=([C6]=1 [C7]=1 [C7z]=1)
+    DEFAULT_DB_SETTINGS=([C7z]="default_toast_compression=lz4")
+    : "${REPS:=2}" "${SCALE:=1.0}" "${WARMUP:=180}" "${MEASURE:=180}" "${MIGRATE_TEMPLATES:=1}"
+    # WH chạy tới khi xong việc (vài phút); 60 giây đầu là warm-up của độ trễ, dung lượng tính cả lần chạy
+    PLAN=(
+      "wh closed 16 WARMUP=60"
+      "w3 fixed 20 MAX_VUS=200 WARMUP_RAMP=90"
+      "w2 fixed 400 WARMUP_RAMP=90 ONLY=C6,C7"
+    )
+    PROFILE_PLAN=()
+    ;;
   tune)
     CONFIGS=(C1 C1pool20 C1vt)
     DEFAULT_REF=([C1]=v2.1-b1 [C1pool20]=v2.1-b1 [C1vt]=v2.1-b1)
@@ -202,7 +227,7 @@ case "$matrix" in
   quick)
     # Cây làm việc hiện tại ở ba chế độ cache (đường không cache, Caffeine, Redis), cộng hai instance sau Nginx
     # với cả hai kiểu sự cố của W7, cộng một instance sau Nginx với giới hạn thật của B5 cho W5, cộng xuất sơ đồ của
-    # B6 ở cả hai cách: hàng đợi với 2 worker (W6, W6k) và vẽ ngay trong request (W6)
+    # B6 ở cả hai cách: hàng đợi với 2 worker (W6, W6k) và vẽ ngay trong request (W6), cộng sinh lịch sử của B7 (WH)
     CONFIGS=(C1 C2 C3 C4x2 C5 C6 C6s)
     DEFAULT_ARGS=([C1]="--diagramio.cache.mode=none" [C2]="--diagramio.cache.mode=local"
                   [C3]="--diagramio.cache.mode=two-level" [C4x2]="--diagramio.cache.mode=two-level"
@@ -227,11 +252,12 @@ case "$matrix" in
       "w5 fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=40 STORM_RATE=20 STORM_AT=10 STORM_DURATION=20 STORM_VICTIMS=5 STORM_MAX_VUS=60 ONLY=C5"
       "w6 fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=60 EXPORT_COUNT=6 EXPORT_AT=10 EXPORT_SPREAD=5 EXPORT_WINDOW=30 EXPORT_TIMEOUT=40 ONLY=C6,C6s"
       "w6k fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=60 EXPORT_COUNT=6 EXPORT_AT=10 EXPORT_SPREAD=5 EXPORT_WINDOW=30 EXPORT_TIMEOUT=40 ONLY=C6"
+      "wh closed 4 WARMUP=5 HISTORY_DIAGRAMS=50 HISTORY_ROUNDS=6 HISTORY_RESTORE_EVERY=2 ONLY=C1,C3"
     )
     PROFILE_PLAN=("w2 fixed 50 MAX_VUS=100 PRE_VUS=20")
     ;;
   *)
-    die "ma trận không có: $matrix (b12 | b3 | b4 | b4r | b5 | b6 | b6r | tune | m0 | quick)"
+    die "ma trận không có: $matrix (b12 | b3 | b4 | b4r | b5 | b6 | b6r | b7 | tune | m0 | quick)"
     ;;
 esac
 export WARMUP MEASURE
@@ -242,7 +268,7 @@ log "Phiên đo $session (ma trận $matrix, ${#CONFIGS[@]} cấu hình, $REPS l
 # Một lệnh in thông tin lỗi không được làm dừng cả phiên (env.txt vẫn có phần còn lại)
 bash "$BENCH_DIR/kaggle/env_report.sh" > "$session/env.txt" 2>&1 || log "CẢNH BÁO: env_report.sh báo lỗi, xem env.txt"
 
-declare -A JARS ARGS BUILT CFG_INSTANCES CFG_HEAP CFG_WORKERS CFG_WORKER_SCHED
+declare -A JARS ARGS BUILT CFG_INSTANCES CFG_HEAP CFG_WORKERS CFG_WORKER_SCHED CFG_DB_SETTINGS CFG_TEMPLATE
 for cfg in "${CONFIGS[@]}"; do
   ref_var="REF_$cfg"
   args_var="ARGS_$cfg"
@@ -250,6 +276,7 @@ for cfg in "${CONFIGS[@]}"; do
   heap_var="HEAP_$cfg"
   workers_var="WORKERS_$cfg"
   sched_var="WORKER_SCHED_$cfg"
+  db_settings_var="DB_SETTINGS_$cfg"
   ref=${!ref_var:-${DEFAULT_REF[$cfg]:-HEAD}}
   ARGS[$cfg]=${!args_var-${DEFAULT_ARGS[$cfg]:-}}
   CFG_INSTANCES[$cfg]=${!instances_var:-${DEFAULT_INSTANCES[$cfg]:-0}}
@@ -257,6 +284,7 @@ for cfg in "${CONFIGS[@]}"; do
   CFG_WORKERS[$cfg]=${!workers_var:-${DEFAULT_WORKERS[$cfg]:-0}}
   # Không đặt thì theo WORKER_SCHED của môi trường (mặc định nice, env.sh)
   CFG_WORKER_SCHED[$cfg]=${!sched_var:-${DEFAULT_WORKER_SCHED[$cfg]:-${WORKER_SCHED:-nice}}}
+  CFG_DB_SETTINGS[$cfg]=${!db_settings_var-${DEFAULT_DB_SETTINGS[$cfg]:-}}
   if [ "$matrix" = quick ] && [ -z "${!ref_var:-}" ]; then
     ref=WORKTREE
   fi
@@ -273,6 +301,21 @@ done
 # tự chạy thêm khi app khởi động trên bản chép
 bash "$BENCH_DIR/kaggle/prepare_data.sh" "${JARS[${CONFIGS[0]}]}" "$SCALE"
 cp "$DATASET_DIR/manifest.json" "$DATASET_DIR/db-sizes.txt" "$session/"
+
+# Jar có migration mới hơn (B7: V7 viết lại bảng phiên bản, khoảng một phút): một CSDL mẫu riêng cho mỗi jar, migration
+# chạy một lần ở đây thay vì ở đầu mỗi lần đo
+if [ "${MIGRATE_TEMPLATES:-0}" = 1 ]; then
+  declare -A TEMPLATE_OF_JAR=()
+  for cfg in "${CONFIGS[@]}"; do
+    jar=${JARS[$cfg]}
+    [ "$jar" = "${JARS[${CONFIGS[0]}]}" ] && continue
+    if [ -z "${TEMPLATE_OF_JAR[$jar]:-}" ]; then
+      TEMPLATE_OF_JAR[$jar]="${DB_TEMPLATE}_${cfg,,}"
+      bash "$BENCH_DIR/kaggle/migrate_template.sh" "$jar" "${TEMPLATE_OF_JAR[$jar]}" "$session/template-$cfg.txt"
+    fi
+    CFG_TEMPLATE[$cfg]=${TEMPLATE_OF_JAR[$jar]}
+  done
+fi
 
 for cfg in "${EXPLAIN[@]}"; do
   bash "$BENCH_DIR/kaggle/explain.sh" "$cfg" "${JARS[$cfg]}" "$session" \
@@ -299,6 +342,7 @@ run_entry() {  # run_entry <rep> <cfg> <entry> [--profile]
   done
   # shellcheck disable=SC2086 # extra cố ý rỗng hoặc một tham số
   env "${kept[@]}" APP_ARGS="${ARGS[$cfg]}" INSTANCE_HEAP="${CFG_HEAP[$cfg]}" WORKER_SCHED="${CFG_WORKER_SCHED[$cfg]}" \
+    DB_SETTINGS="${CFG_DB_SETTINGS[$cfg]}" RUN_TEMPLATE="${CFG_TEMPLATE[$cfg]:-}" \
     bash "$BENCH_DIR/kaggle/run_one.sh" --config "$cfg" --jar "${JARS[$cfg]}" \
     --workload "$workload" --mode "$mode" --level "$level" --rep "$rep" --session "$session" \
     --instances "${CFG_INSTANCES[$cfg]}" --workers "${CFG_WORKERS[$cfg]}" $extra \

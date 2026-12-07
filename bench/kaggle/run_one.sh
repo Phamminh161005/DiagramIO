@@ -10,7 +10,9 @@
 #               exports.js; app chạy diagramio.export.mode=sync thì k6 gọi bản đồng bộ) | w6k (như w6, giết worker 1
 #               bằng kill -9 5 giây sau khi đợt xuất bắt đầu; cần ít nhất 2 worker) | w7 | w7r
 #               (B4: W2 qua nhiều instance; w7 giết instance 1 bằng kill -9 ở 1/3 pha đo và bật lại ở 2/3; w7r khởi
-#               động lại cuốn chiếu từng instance, Nginx thôi gửi tới instance trước khi nó tắt êm)
+#               động lại cuốn chiếu từng instance, Nginx thôi gửi tới instance trước khi nó tắt êm) | wh (B7: sinh
+#               lịch sử phiên bản HISTORY_DIAGRAMS sơ đồ × HISTORY_ROUNDS vòng sửa rồi lưu, khôi phục sau mỗi
+#               HISTORY_RESTORE_EVERY vòng; bench/k6/history.js; chạy tới khi xong việc, chỉ với --mode closed)
 #   --mode      closed (level = số VU) | fixed (level = request/giây) | capacity (level bỏ qua; bậc tải lấy từ
 #               RATE_START, RATE_STEP, RATE_MAX, STEP)
 #   --instances số instance sau Nginx (B4); 0 (mặc định) là một app nghe thẳng APP_PORT như trước
@@ -21,9 +23,12 @@
 #
 # APP_ARGS (biến môi trường): tham số thêm cho app của cấu hình này, ví dụ --diagramio.cache.mode=two-level; worker
 #   chỉ nhận các tham số --diagramio.export.* trong đó
+# RUN_TEMPLATE (biến môi trường): CSDL mẫu để chép, khi jar có migration mới hơn CSDL mẫu chung (migrate_template.sh)
+# DB_SETTINGS (biến môi trường): cấu hình của CSDL cho lần chạy, các cặp tên=giá_trị cách nhau bằng dấu cách, ví dụ
+#   default_toast_compression=lz4 (B7); áp bằng ALTER DATABASE ngay sau khi chép, trước khi app mở kết nối
 #
 # Kết quả ở <phiên>/<config>_<workload>_<mode><level>_r<rep>/: meta.json, k6-summary.json, procstat.csv,
-# prom.csv, pg_*.csv; có Nginx thì thêm timeline.csv (từng giây) và incidents.csv (w7, w7r, w6k); có bảng job xuất
+# prom.csv, pg_*.csv (pg_table_sizes_before.csv là kích thước bảng ngay trước k6, để tính phần tăng); có Nginx thì thêm timeline.csv (từng giây) và incidents.csv (w7, w7r, w6k); có bảng job xuất
 # thì thêm export_jobs.csv (w6); log thô (app*.log, worker-*.log, gc*.log, k6.log, nginx_*.log) không commit.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
@@ -68,6 +73,7 @@ case "$workload" in
      [ "$workload" = w6k ] && incident='worker-kill' ;;
   w7) script=w2.js; incident='kill' ;;
   w7r) script=w2.js; incident='rolling' ;;
+  wh) script=history.js; [ "$mode" = closed ] || die "wh chỉ chạy với --mode closed (level = số VU)" ;;
   *) die "workload chưa hỗ trợ: $workload" ;;
 esac
 if [ "$incident" = worker-kill ]; then
@@ -90,7 +96,8 @@ esac
 for name in WARMUP_RAMP RAMP_FROM RATE_START RATE_STEP RATE_MAX STEP SETTLE MAX_VUS PRE_VUS ABORT_P95_MS \
             ABORT_ERROR_RATE ZIPF_S MIX PAGE_SIZE W1_PAYLOAD PASSWORD CLIENT_IP_HEADER STORM_AT STORM_DURATION \
             STORM_STUFFING STORM_SPRAY STORM_VICTIMS STORM_BOTS STORM_ADDRESSES STORM_MAX_VUS EXPORT_AT \
-            EXPORT_SPREAD EXPORT_WINDOW EXPORT_FORMAT EXPORT_SIZE EXPORT_TIMEOUT; do
+            EXPORT_SPREAD EXPORT_WINDOW EXPORT_FORMAT EXPORT_SIZE EXPORT_TIMEOUT HISTORY_DIAGRAMS HISTORY_ROUNDS \
+            HISTORY_RESTORE_EVERY HISTORY_EDIT HISTORY_SEED HISTORY_MAX_DURATION; do
   if [ -n "${!name:-}" ]; then
     k6_env+=(-e "$name=${!name}")
   fi
@@ -119,6 +126,10 @@ cleanup() {
 trap cleanup EXIT
 
 reset_run_db
+for setting in ${DB_SETTINGS:-}; do
+  [[ "$setting" =~ ^[a-z_]+=[A-Za-z0-9_.]+$ ]] || die "DB_SETTINGS không hợp lệ: $setting"
+  pg_admin -d postgres -c "ALTER DATABASE $DB_RUN SET ${setting%%=*} = '${setting#*=}'"
+done
 if [ "$profile" = 1 ]; then
   # Thông tin gỡ lỗi giữa các safepoint, để flame graph không bị lệch về điểm safepoint
   JVM_OPTS="$JVM_OPTS -XX:+UnlockDiagnosticVMOptions -XX:+DebugNonSafepoints"
@@ -154,6 +165,7 @@ taskset -c "$LOADGEN_CPUS" "$PYTHON" "$BENCH_DIR/collect/prom_scrape.py" \
   "${prom_urls[@]}" --out "$run_dir/prom.csv" 2> "$run_dir/prom_scrape.log" &
 PROM_PID=$!
 bash "$BENCH_DIR/collect/pg_stats.sh" reset
+bash "$BENCH_DIR/collect/pg_stats.sh" sizes "$run_dir/pg_table_sizes_before.csv"
 
 profile_mid_measure() {
   local start_ms='' begin wait_s event
@@ -283,7 +295,8 @@ META_JVM="$JVM_OPTS" META_SUT="$SUT_CPUS" META_LOADGEN="$LOADGEN_CPUS" META_WARM
 META_K6_ENV="${k6_env[*]}" META_APP_ARGS="${APP_ARGS:-}" META_MANIFEST="$DATASET_DIR/manifest.json" \
 META_INSTANCES="$instances" META_WORKERS="$workers" META_INCIDENT="$incident" META_HEAP_MB="${INSTANCE_HEAP_MB:-}" \
 META_POOL="${INSTANCE_POOL:-}" META_ROLL_SETTLE="$([ "$incident" = rolling ] && echo "${ROLL_SETTLE:-60}")" \
-META_WORKER_SCHED="$([ "$workers" -gt 0 ] && worker_sched_label)" \
+META_WORKER_SCHED="$([ "$workers" -gt 0 ] && worker_sched_label)" META_TEMPLATE="${RUN_TEMPLATE:-$DB_TEMPLATE}" \
+META_DB_SETTINGS="${DB_SETTINGS:-}" \
 "$PYTHON" - "$run_dir/meta.json" << 'EOF'
 import hashlib, json, os, sys
 e = os.environ
@@ -299,7 +312,8 @@ meta = {
     "heap_mb_per_instance": int(e["META_HEAP_MB"]) if e["META_HEAP_MB"] else None,
     "pool_per_instance": int(e["META_POOL"]) if e["META_POOL"] else None,
     "roll_settle_s": int(e["META_ROLL_SETTLE"]) if e["META_ROLL_SETTLE"] else None,
-    "worker_sched": e["META_WORKER_SCHED"] or None,
+    "worker_sched": e["META_WORKER_SCHED"] or None, "template": e["META_TEMPLATE"],
+    "db_settings": e["META_DB_SETTINGS"] or None,
     "dataset_manifest_sha256": hashlib.sha256(open(manifest, "rb").read()).hexdigest() if os.path.exists(manifest) else None,
 }
 with open(sys.argv[1], "w") as f:

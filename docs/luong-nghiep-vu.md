@@ -1,6 +1,6 @@
 # Luồng nghiệp vụ
 
-Tài liệu này mô tả các luồng xử lý chính của DiagramIO. Những chức năng đơn giản như đăng ký, đăng nhập, đổi mật khẩu, tạo, xóa hay xem danh sách sơ đồ không được vẽ lại ở đây, có thể xem trong [openapi.yaml](openapi.yaml) hoặc Swagger UI.
+Tài liệu này mô tả các luồng xử lý chính của DiagramIO. Xem [kiến trúc pha 2](pha-2/kien-truc.md) để biết các thành phần tham gia, và [openapi.yaml](openapi.yaml) để xem hợp đồng API đầy đủ.
 
 1. [Xác thực một request](#1-xác-thực-một-request)
 2. [Phân quyền theo Caller](#2-phân-quyền-theo-caller)
@@ -10,8 +10,11 @@ Tài liệu này mô tả các luồng xử lý chính của DiagramIO. Những 
 6. [Khôi phục phiên bản](#6-khôi-phục-phiên-bản)
 7. [Vòng đời link chia sẻ](#7-vòng-đời-link-chia-sẻ)
 8. [Xuất sơ đồ qua hàng đợi](#8-xuất-sơ-đồ-qua-hàng-đợi)
+9. [Đọc sơ đồ có cache và ETag](#9-đọc-sơ-đồ-có-cache-và-etag)
+10. [Cập nhật sơ đồ và đồng bộ cache](#10-cập-nhật-sơ-đồ-và-đồng-bộ-cache)
+11. [Đăng nhập khi có giới hạn tần suất](#11-đăng-nhập-khi-có-giới-hạn-tần-suất)
 
-Trong các sơ đồ, ô bo tròn màu xanh lá là điểm bắt đầu hoặc kết thúc thành công, hình chữ nhật màu xanh dương là bước xử lý, hình thoi màu vàng là điều kiện và ô bo tròn màu đỏ là kết thúc bằng lỗi. Các đường dẫn trong tài liệu viết gọn, bỏ tiền tố `/api/v1`. Khi có lỗi, API trả về JSON gồm `timestamp`, `status`, `error`, `message`, `path` và dữ liệu không bị thay đổi. Các sơ đồ là file `.drawio.svg` trong thư mục [diagrams](diagrams), mở bằng draw.io (bản web, desktop hoặc extension của VS Code) là sửa được.
+Trong các sơ đồ draw.io, ô xanh lá là điểm bắt đầu hoặc kết thúc thành công, ô xanh dương là bước xử lý, hình thoi vàng là điều kiện và ô đỏ là kết thúc bằng lỗi. Các file gốc nằm trong [diagrams](diagrams). Sơ đồ trình tự dùng Mermaid ngay trong tài liệu. Các đường dẫn viết gọn, bỏ tiền tố `/api/v1`. Phản hồi lỗi thông thường có các trường `timestamp`, `status`, `error`, `message` và `path`.
 
 | Mã | Khi nào |
 |---|---|
@@ -20,6 +23,7 @@ Trong các sơ đồ, ô bo tròn màu xanh lá là điểm bắt đầu hoặc 
 | 403 | Đã biết người gọi là ai (có tài khoản, hoặc có link của chính sơ đồ đó) nhưng không đủ quyền với sơ đồ |
 | 404 | Không tìm thấy sơ đồ, phiên bản, link, hoặc token chia sẻ đã bị thu hồi |
 | 409 | Xung đột: version sơ đồ đã thay đổi, email hoặc username đã tồn tại, tải file xuất khi job chưa xong hoặc đã lỗi |
+| 413 | Body lớn hơn giới hạn HTTP (mặc định 4 MB), bị chặn trước khi xác thực hoặc phân tích JSON |
 | 429 | Quá giới hạn tần suất: quá nhiều lần đăng nhập, đăng ký hay refresh token từ một địa chỉ, quá nhiều lần đăng nhập sai với một email, hoặc quá nhiều job xuất chưa xong; kèm `Retry-After` (số giây nên chờ) |
 | 503 | Tạm thời không phục vụ được một cách an toàn: quá nhiều phép băm mật khẩu đang chạy cùng lúc, hoặc không đổi được link chia sẻ vì cache dùng chung không phản hồi; kèm `Retry-After`, dữ liệu giữ nguyên |
 
@@ -41,7 +45,6 @@ Mỗi request đi qua hai filter trước khi tới controller: filter JWT, sau 
 - Endpoint công khai gồm đăng ký, đăng nhập, refresh token, `/health`, `/shares/{token}`, Swagger, `GET /diagrams/public` và `GET /diagrams/{id}`. Với `GET /diagrams/{id}`, người chưa đăng nhập vẫn vào được controller, sau đó service mới quyết định có cho xem hay không.
 - Bước "Đủ quyền, dữ liệu đúng?" là phần kiểm tra trong service: dữ liệu gửi lên có đúng định dạng (400), quyền theo `Caller` qua `DiagramAccess` (mục 2, không đủ thì 403, hoặc 401 nếu người gọi không có tài khoản lẫn link của sơ đồ), sơ đồ có tồn tại (404), version có khớp (409). Các mục sau mô tả chi tiết phần này cho từng luồng.
 - Người đã đăng nhập mà vẫn gửi `X-Share-Token` thì hai thông tin được gộp lại. Nhờ vậy chủ sơ đồ mở link của chính mình vẫn giữ quyền chủ, và người sửa có đăng nhập vẫn được ghi vào `updated_by`.
-- Token chia sẻ được tra trong DB ở mỗi request, nên khi chủ đổi quyền hay thu hồi link thì thay đổi có hiệu lực ngay từ request tiếp theo.
 
 ## 2. Phân quyền theo Caller
 
@@ -65,7 +68,7 @@ Access token chỉ có hạn 15 phút. Refresh token có hạn 7 ngày nhưng ch
 
 ![Làm mới token](diagrams/3-lam-moi-token.drawio.svg)
 
-- Các bước từ tìm token tới cấp token mới chạy trong một transaction. Lỗi ở bước nào cũng rollback toàn bộ, nên không xảy ra trường hợp token cũ đã bị thu hồi mà token mới chưa được lưu.
+- Khi xoay token, việc thu hồi token cũ và lưu token mới nằm trong cùng một transaction. Nếu lưu token mới thất bại, việc thu hồi token cũ cũng rollback.
 - "Token còn dùng được" nghĩa là SHA-256 của token có trong bảng `refresh_tokens`, chưa bị thu hồi và chưa hết hạn.
 - Refresh token mới là chuỗi ngẫu nhiên 32 byte, DB chỉ lưu bản băm cùng hạn 7 ngày.
 - Mỗi lần đăng nhập mở một "họ" refresh token (`family_id`); token sinh ra từ các lần làm mới nối tiếp thuộc cùng họ, tức là cùng một phiên đăng nhập.
@@ -129,7 +132,7 @@ Chia sẻ hoạt động giống Google Docs: chủ sơ đồ tạo link với q
 - Token là chuỗi ngẫu nhiên 24 byte (48 ký tự hex), `role` là `view` hoặc `edit`.
 - `shareUrl` được tạo từ địa chỉ server đang nhận request (localhost, Docker hay máy chủ thật) và trỏ tới `GET /shares/{token}`, vì pha 1 chưa có frontend.
 - Thu hồi xóa hẳn link, nên từ request sau mở link sẽ nhận 404 và header `X-Share-Token` bị bỏ qua. Điều này giữ nguyên khi có cache token và khi chạy nhiều instance: trước khi thu hồi hay đổi quyền, link được đánh dấu "đang đổi" trên cache dùng chung; nếu không đánh dấu được (Redis lỗi) thì thao tác trả 503 và link giữ nguyên, thay vì báo đã thu hồi trong khi instance khác còn cho token đi qua.
-- Người dùng link mà không đăng nhập thì `updated_by` và `created_by` để NULL. Nhiều người dùng chung một link thì không phân biệt được ai với ai; việc này để sang pha 2, khi làm cộng tác thời gian thực.
+- Người dùng link mà không đăng nhập thì `updated_by` và `created_by` để NULL. Những người dùng chung một link có cùng danh tính chia sẻ.
 - Chỉ chủ sơ đồ quản lý được link. Các endpoint `/shares` cần tài khoản, nên người chỉ cầm link (kể cả link edit) nhận 401; người đăng nhập nhưng không phải chủ nhận 403.
 
 ## 8. Xuất sơ đồ qua hàng đợi
@@ -165,3 +168,114 @@ sequenceDiagram
 - Nhiều worker cùng lấy việc mà không bao giờ trùng job (`FOR UPDATE SKIP LOCKED`). Worker chết giữa lúc vẽ thì job ở lại `running` tới hết hạn giữ việc (60 giây), rồi worker khác lấy lại; kết quả muộn của worker cũ (nếu nó chỉ chậm chứ chưa chết) bị bỏ vì số lần thử đã khác. Vẽ lỗi thì thử lại, tối đa 3 lần, rồi `failed`.
 - File được giữ 24 giờ rồi bị dọn cùng job; xóa sơ đồ xóa luôn các job của nó.
 - Bản đồng bộ `GET /diagrams/{id}/export?format=png` vẽ ngay trong request; chỉ có khi server chạy `diagramio.export.mode=sync`, dùng để đo so sánh với bản hàng đợi. Ở mỗi chế độ, các endpoint của chế độ kia trả 404.
+
+## 9. Đọc sơ đồ có cache và ETag
+
+Endpoint `GET /diagrams/{id}`. Client có thể gửi lại ETag của bản đang giữ bằng `If-None-Match`. Với yêu cầu có điều kiện, API đọc thông tin kiểm tra quyền và version trước. Nhánh 304 kết thúc mà không nạp `data`. [ADR-0003](adr/0003-cache-hai-tang-etag.md)
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as API và DiagramAccess
+    participant L1 as Caffeine L1
+    participant L2 as Redis L2
+    participant DB as PostgreSQL
+    C->>A: GET /diagrams/{id} với If-None-Match
+    A->>L1: tra thông tin quyền và version
+    alt Trượt L1
+        A->>L2: đọc metadata của bản ghi cache
+        opt Trượt L2 hoặc Redis không dùng được
+            A->>DB: SELECT thông tin quyền và version
+        end
+    end
+    A->>A: kiểm tra quyền VIEW
+    alt Không tồn tại hoặc thiếu quyền
+        A-->>C: 404, 401 hoặc 403
+    else ETag khớp
+        A-->>C: 304, ETag, body rỗng
+    else ETag khác
+        A->>A: tải sơ đồ và kiểm tra VIEW trên bản trả về
+        Note over A,DB: Tra toàn bộ sơ đồ theo thứ tự L1, L2 rồi CSDL
+        A-->>C: 200, ETag và nội dung
+    end
+```
+
+- Sơ đồ minh họa cache `two-level`. Chế độ `local` dùng L1, `redis` dùng L2 và `none` đọc trực tiếp CSDL.
+- Khi request thiếu `If-None-Match`, API đi thẳng vào bước tải sơ đồ và kiểm tra `VIEW` trên bản trả về. Response 200 có ETag theo version dạng `W/"3"` để client dùng cho lần đọc sau.
+
+## 10. Cập nhật sơ đồ và đồng bộ cache
+
+Endpoint `PUT /diagrams/{id}`. Sau khi kiểm tra `EDIT`, câu cập nhật có điều kiện là nơi quyết định request có được ghi hay không. Sơ đồ dưới đây mô tả thêm cách kết quả ghi được chuyển tới cache ở chế độ `two-level`. [ADR-0002](adr/0002-toi-uu-truy-cap-du-lieu.md) · [ADR-0003](adr/0003-cache-hai-tang-etag.md) · [ADR-0009](adr/0009-luu-phien-ban-theo-noi-dung.md)
+
+```mermaid
+sequenceDiagram
+    participant A as API và DiagramService
+    participant R as CachingDiagramRepository
+    participant DB as PostgreSQL
+    participant L1 as L1 trên instance ghi
+    participant L2 as Redis
+    participant B as L1 trên instance khác
+    A->>A: kiểm tra EDIT và từ chối sớm nếu version gửi lên thấp hơn
+    A->>R: updateIfVersion với version client gửi
+    R->>DB: UPDATE theo id và version, ghi data cùng content_hash
+    alt Ghi thành công
+        DB-->>R: trạng thái đã ghi với version mới
+        Note over R,L2: Từ đây là các bước sau commit
+        R->>L1: nâng sàn version, chỉ ghi bằng putIfNewer
+        R->>L2: ghi bản mới hoặc đánh dấu sàn, phát tin qua pub/sub
+        L2-->>B: báo id sơ đồ và version
+        B->>B: nâng sàn trước khi bỏ bản cũ
+        R-->>A: trả trạng thái mới để gửi 200 và ETag
+    else Câu ghi không khớp dòng nào
+        R->>DB: đọc lại thông tin quyền và version để đồng bộ cache
+        R->>R: nâng sàn theo version đã biết hoặc ghi dấu đã xóa
+        R-->>A: báo không cập nhật, service trả 409 hoặc 404 nếu đã xóa
+    end
+```
+
+- Sàn version ngăn một lần đọc chậm nạp lại bản đã biết là cũ. Với sơ đồ vượt ngưỡng dung lượng cache, chỉ nâng sàn và loại bản cũ. Tin pub/sub mang version để các instance khác loại bản cũ khỏi L1. Các lần đọc tiếp theo nạp lại qua cache hoặc CSDL theo mục 9.
+- Với người sửa qua link, câu ghi giữ nguyên quyền công khai hiện có trong CSDL. Hash nội dung đi cùng lần ghi `data` để snapshot sau đó dùng lại đúng nội dung đã lưu.
+
+## 11. Đăng nhập khi có giới hạn tần suất
+
+Endpoint `POST /auth/login`. Kiểm tra theo địa chỉ diễn ra trước filter JWT và trước khi truy vấn tài khoản. Kiểm tra theo email diễn ra trong `AuthService`, dùng SHA-256 của email chuẩn hóa làm khóa. [ADR-0007](adr/0007-bao-ve-dang-nhap.md)
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant F as RateLimitFilter
+    participant A as AuthService
+    participant L as RateLimiter
+    participant DB as PostgreSQL
+    participant B as BoundedPasswordHasher
+    C->>F: POST /auth/login
+    F->>L: lấy lượt theo địa chỉ client
+    alt Hết lượt theo địa chỉ
+        F-->>C: 429 và Retry-After
+    else Còn lượt
+        F->>A: đi tiếp qua chuỗi bảo mật và controller
+        A->>L: lấy lượt theo email đã băm
+        alt Hết lượt theo email
+            A-->>C: 429 và Retry-After
+        else Còn lượt
+            A->>DB: tra tài khoản theo email chuẩn hóa
+            opt Tìm thấy tài khoản
+                A->>B: kiểm tra mật khẩu sau khi lấy được chỗ băm
+            end
+            alt Hết thời gian chờ chỗ băm
+                A->>L: trả lại lượt theo email
+                A-->>C: 503 và Retry-After
+            else Email không tồn tại hoặc mật khẩu sai
+                A-->>C: 401 với cùng thông báo
+            else Mật khẩu đúng
+                A->>L: đặt lại bộ đếm lỗi theo email
+                A->>DB: lưu hash của refresh token trong họ mới
+                A-->>C: 200 với cặp access token và refresh token
+            end
+        end
+    end
+```
+
+- Địa chỉ client đã được xử lý bởi `TrustedProxyHeaderFilter`; header chuyển tiếp chỉ có hiệu lực từ proxy tin cậy. Đăng nhập và đăng ký dùng chung giới hạn theo địa chỉ, còn refresh dùng bộ đếm riêng.
+- Email chưa đăng ký vẫn mất một lượt, giống mật khẩu sai. Nếu truy vấn hoặc kiểm tra mật khẩu không thực hiện được, service hoàn lại lượt theo email.
+- Khi có Redis, các instance dùng chung bộ giới hạn. Nếu Redis không dùng được, mỗi instance vẫn áp dụng giới hạn trong JVM và vẫn giữ trần số phép băm chạy cùng lúc.

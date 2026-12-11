@@ -2,7 +2,7 @@
 
 Tài liệu này dành cho thành viên nhận làm tiếp pha 2 mà không theo dõi các phiên làm việc trước. Đọc xong phải biết: cái gì đã xong, cái gì còn thiếu, làm từng việc theo các bước nào, làm xong thì cần nộp lại những gì.
 
-- Cập nhật: 07/12/2026, `main` ở commit merge của B7 (tag `v2.7-b7`).
+- Cập nhật ngày 11/12/2026 sau khi tổng hợp phiên đo B7 trên Kaggle.
 - Repo làm việc: [vietsosad/DiagramIO_16](https://github.com/vietsosad/DiagramIO_16) (bản fork). Không mở PR vào repo gốc `Phamminh161005/DiagramIO`.
 - Khi xong một việc trong danh sách, cập nhật lại tài liệu này: đánh dấu việc đã xong, ghi link tới kết quả.
 
@@ -51,12 +51,12 @@ Các ADR còn lại đọc khi làm tới phần liên quan (danh sách ở [m�
 | B4 | Nhiều instance sau Nginx, tắt êm, khởi động lại cuốn chiếu | `v2.4-b4`, sửa ở `v2.4.1` | 0006 | `20261128-050730-b4` | Một instance chết chỉ mất 1 request (QA-A1 đạt); trên một máy, thêm instance làm giảm sức chứa (QA-S1 không đạt, có giải thích) |
 | B5 | Giới hạn tần suất, bulkhead BCrypt, họ refresh token | `v2.5-b5` | 0007 | `20261201-131556-b5` | Bão đăng nhập không còn làm sụp hệ thống; mức +20% của QA-R1 chưa đạt |
 | B6 | Xuất PNG/SVG/PDF/JSON qua hàng đợi PostgreSQL và worker riêng | `v2.6-b6`, `v2.6.1` | 0008 | `20261205-132054-b6` | 30/30 job xong kể cả khi giết worker; mức +20% của QA-P4 chưa đạt (worker chung CPU với API) |
-| B7 | Lưu nội dung phiên bản một lần cho mỗi sơ đồ (khử trùng lặp theo SHA-256) | `v2.7-b7` | 0009 | **Chưa có**: chờ phiên `b7` ([việc 1](#việc-1-phiên-kaggle-b7)) | Máy dev: dung lượng phiên bản −13%; QA-ST1 (−50%) không đạt |
+| B7 | Lưu nội dung phiên bản một lần cho mỗi sơ đồ (khử trùng lặp theo SHA-256) | `v2.7-b7` | 0009 | [`20261207-201055-b7`](../bench/results/20261207-201055-b7/report.md) | WH giảm 15% dung lượng, QA-ST1 chưa đạt; W3 có p95 lưu phiên bản tăng 28%; V7 mất 46,9 giây |
 | B8 | Cộng tác thời gian thực theo thao tác | | | | Chưa làm, tùy chọn ([việc 6](#việc-6-b8-cộng-tác-theo-thao-tác-tùy-chọn)) |
 
 Những gì còn thiếu so với [checklist của kế hoạch](ke-hoach-pha-2.md#9-checklist):
 
-- [ ] Số đo Kaggle của B7 (ma trận `b7`).
+- [x] Số đo Kaggle của B7 (ma trận `b7`). [Kết quả B7](pha-2/ket-qua.md#11-b7-lưu-phiên-bản-theo-nội-dung)
 - [x] `ArchitectureTest` mở rộng; `AGENTS.md` cập nhật quy tắc pha 2. Xem [quy tắc](../AGENTS.md#architecture) và [kiểm thử](../src/test/java/com/diagramio/ArchitectureTest.java).
 - [ ] Lượt đo cuối C0 so với C-final trong cùng một phiên Kaggle.
 - [ ] `docs/pha-2/kien-truc.md` (chưa có file), luồng mới trong `luong-nghiep-vu.md`, rà lại `openapi.yaml`, README mục Pha 2.
@@ -118,7 +118,7 @@ Chi tiết cách chạy (từ IDE, nhiều instance sau Nginx, worker) ở [READ
 
 | # | Việc | Bắt buộc | Thời gian ước | Phụ thuộc |
 |---|---|---|---|---|
-| 1 | Phiên Kaggle `b7`, điền kết quả B7 | Có | 2,5-3 giờ máy chạy + nửa ngày viết | Không |
+| 1 | Phiên Kaggle `b7` và báo cáo B7 (đã xong) | Có | 112 phút chạy ma trận | Không |
 | 2 | Quy tắc pha 2 trong `AGENTS.md`, mở rộng `ArchitectureTest` (đã xong) | Có | Nửa ngày | Không |
 | 3 | Lượt đo cuối C0 so với C-final | Có | 1 ngày chuẩn bị + 4-5 giờ máy chạy + 1 ngày viết | Việc 1 (và việc 6 nếu làm B8) |
 | 4 | Tài liệu kết thúc: `kien-truc.md`, luồng mới, OpenAPI, README | Có | 2-3 ngày | Việc 3 cho bảng kết quả tổng |
@@ -127,39 +127,15 @@ Chi tiết cách chạy (từ IDE, nhiều instance sau Nginx, worker) ở [READ
 | 7 | `b6r`, `tune`, cải tiến tùy chọn | Không | Mỗi ma trận 1-1,5 giờ máy chạy | |
 | 8 | Báo cáo cuối và slide | Có | 2-3 ngày | Việc 3, 4 |
 
-Việc 1 và 2 làm song song được. Nếu làm B8 thì làm trước việc 3, để C-final có cả B8 và lượt đo cuối chỉ chạy một lần.
+Việc 1 và 2 đã xong. Nếu làm B8 thì làm trước việc 3, để C-final có cả B8 và lượt đo cuối chỉ chạy một lần.
 
 ## 5. Chi tiết từng việc
 
 ### Việc 1. Phiên Kaggle `b7`
 
-**Mục tiêu.** Có số đo Kaggle của B7 để đóng phần này: dung lượng thật với 1.000 sơ đồ (QA-ST1), độ trễ lưu, khôi phục, xem phiên bản (B7 không được làm chúng chậm đi), thời gian migration V7 trên dữ liệu chuẩn.
+**Đã xong.** Phiên `20261207-201055-b7` có đủ 16 lượt đo, số liệu W3 và thời gian migration trên dữ liệu chuẩn. WH giảm 15% dung lượng so với C6 và xác nhận dùng lại nội dung cho 9.000 bản sao lưu. QA-ST1 chưa đạt mục tiêu giảm 50%. Độ trễ lưu phiên bản trên W3 tăng 28%. Phân tích nêu riêng cảnh báo CPU k6 ở WH và lượt W2 bị bỏ iteration. [Kết quả pha 2, mục 11](pha-2/ket-qua.md#11-b7-lưu-phiên-bản-theo-nội-dung)
 
-**Vì sao.** Định nghĩa hoàn thành của kế hoạch yêu cầu số Kaggle trước và sau. Hiện B7 mới có số dung lượng đo trên máy dev (200 sơ đồ); độ trễ đo trên máy dev không dùng để kết luận.
-
-**Các bước:**
-
-1. Trên Kaggle: **File → Import Notebook**, tải lên [bench/kaggle/diagramio-bench.ipynb](../bench/kaggle/diagramio-bench.ipynb). **Settings**: Accelerator **None**, bật **Internet**.
-2. Ô đầu tiên đã đặt sẵn `REF = "v2.7-b7"`, `MATRIX = "b7"`, `REPS = 2`; kiểm tra `REPO_URL` trỏ tới DiagramIO_16.
-3. Không bắt buộc nhưng nên làm: chạy `MATRIX = "quick"` trước (khoảng 30 phút) để chắc môi trường ổn.
-4. **Save Version → Save & Run All (Commit)** để chạy nền. Ma trận `b7` mất khoảng 2,5 giờ, cộng thời gian cài đặt.
-5. Xong thì tải `results.tgz` ở tab **Output**. Giải nén vào một thư mục trống ngoài repo, rồi chép thư mục phiên (`<thời điểm>-b7`) vào `bench/results/`.
-6. Đọc `report.md` của phiên. Xem theo thứ tự:
-   - **Kiểm tra tính hợp lệ của phép đo** (ngay sau mục Môi trường): lỗi HTTP, k6 quá tải, CPU steal, WH xong trước khi hết warm-up. Lần chạy không hợp lệ thì không dùng.
-   - **Dung lượng phiên bản (B7, QA-ST1)** (bảng và biểu đồ: C6, C7, C7z): dung lượng thêm vào sau WH, KB mỗi phiên bản, số dòng `diagram_contents` so với số phiên bản. Trên máy dev: C7 −13% so với C6, C7z +2%. Số Kaggle với 1.000 sơ đồ nên gần như vậy (dữ liệu sinh theo cùng quy luật); lệch nhiều thì phải tìm nguyên nhân trước khi viết.
-   - **W3 20 req/s**: p95 của lưu phiên bản (thao tác `snapshot`), khôi phục (`restore`), xem phiên bản (`version_get`) ở C7 so với C6. Chậm hơn quá độ dao động giữa hai lần lặp là kết quả âm, phải ghi lại và giải thích (snapshot B7 thêm một câu `INSERT ... ON CONFLICT` trong cùng câu lệnh; đọc phiên bản thêm một phép join).
-   - **WH**: độ trễ theo cỡ sơ đồ (thẻ `size`).
-   - **W2 400 req/s** ở C6, C7: kịch bản chính không được chậm đi.
-   - **Migration V7**: thời gian trong `template-C7.txt` (148.345 phiên bản của dữ liệu chuẩn), cùng dung lượng trước và sau migration.
-7. Commit các file tóm tắt của phiên (`report.md`, `summary.csv`, `charts/`, `env.txt`, `manifest.json`, `configs.txt`, file nhỏ của từng lần chạy, `template-*.txt`). Xem `git status` trước khi commit để chắc không có log thô.
-8. Cập nhật tài liệu:
-   - [ket-qua.md](pha-2/ket-qua.md): thêm phiên vào mục 2; mục 11 thêm "Phiên Kaggle" với bảng dung lượng, độ trễ W3, WH, W2, thời gian migration; sửa mục 11.3 (hết "còn chờ"); hàng QA-ST1 ở mục 5 (thay số máy dev bằng số Kaggle, giữ số máy dev nếu cần đối chiếu); mục 1 (tóm tắt); bỏ việc này khỏi mục 13.
-   - [ADR-0009](adr/0009-luu-phien-ban-theo-noi-dung.md): dòng "Trạng thái" và mục "Phiên Kaggle `b7`".
-   - [ke-hoach-pha-2.md](ke-hoach-pha-2.md) mục 9: đánh dấu "Số đo trên Kaggle (ma trận `b7`)".
-   - [README](../README.md) mục 7: hàng B7 (bỏ "Độ trễ chờ phiên Kaggle `b7`").
-9. Nhánh `pha2-kaggle-b7`, PR, merge.
-
-**Xong khi:** thư mục phiên có trong `bench/results/`; ket-qua mục 11, ADR-0009, kế hoạch, README không còn chỗ nào ghi "chờ phiên Kaggle `b7`"; mọi con số trong tài liệu khớp với `summary.csv`.
+Khi cần chạy lại, import [notebook benchmark](../bench/kaggle/diagramio-bench.ipynb) lên Kaggle, chọn CPU, bật Internet và giữ `REF = "v2.7-b7"`, `MATRIX = "b7"`, `REPS = 2`. Chọn **Save Version → Save & Run All (Commit)**. Sau khi tải `results.tgz` từ tab **Output**, lưu báo cáo, CSV, biểu đồ, thông tin môi trường, manifest và các file tóm tắt từng lượt theo quy ước của bộ đo. [Hướng dẫn benchmark](../bench/README.md#1-chạy-trên-kaggle) · [Báo cáo phiên](../bench/results/20261207-201055-b7/report.md)
 
 ### Việc 2. Quy tắc pha 2 trong `AGENTS.md`, mở rộng `ArchitectureTest`
 

@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 đã đo (phiên `b4`, mục 8); chỗ sửa Nginx rút ra từ phiên đó đã kiểm lại ở phiên `b5`. B5 đã đo (phiên `b5`, mục 9). B6 đã đo (phiên `b6`, mục 10). B7: dung lượng đã đo trên máy dev, độ trễ chờ phiên `b7` (mục 11) |
-| Phiên đo | [`20261126-144513-b12`](../../bench/results/20261126-144513-b12/report.md), Kaggle CPU, 26-27/11/2026; [`20261127-152353-b3`](../../bench/results/20261127-152353-b3/report.md), Kaggle CPU, 27/11/2026; [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md), Kaggle CPU, 28/11/2026; [`20261201-131556-b5`](../../bench/results/20261201-131556-b5/report.md), Kaggle CPU, 01/12/2026; [`20261205-132054-b6`](../../bench/results/20261205-132054-b6/report.md), Kaggle CPU, 05/12/2026 |
+| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 đã đo (phiên `b4`, mục 8), chỗ sửa Nginx đã kiểm lại ở phiên `b5`. B5 đã đo (phiên `b5`, mục 9). B6 đã đo (phiên `b6`, mục 10). B7 đã đo dung lượng, độ trễ và thời gian migration (phiên `b7`, mục 11). |
+| Phiên đo | [`20261126-144513-b12`](../../bench/results/20261126-144513-b12/report.md), Kaggle CPU, 26-27/11/2026; [`20261127-152353-b3`](../../bench/results/20261127-152353-b3/report.md), Kaggle CPU, 27/11/2026; [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md), Kaggle CPU, 28/11/2026; [`20261201-131556-b5`](../../bench/results/20261201-131556-b5/report.md), Kaggle CPU, 01/12/2026; [`20261205-132054-b6`](../../bench/results/20261205-132054-b6/report.md), Kaggle CPU, 05/12/2026; [`20261207-201055-b7`](../../bench/results/20261207-201055-b7/report.md), Kaggle CPU, 08/12/2026 (giờ Việt Nam) |
 | Phương pháp | [ADR-0001](../adr/0001-phuong-phap-do.md); cách chạy lại: [bench/README.md](../../bench/README.md) |
 | Quyết định liên quan | [ADR-0002](../adr/0002-toi-uu-truy-cap-du-lieu.md) (B1), [ADR-0003](../adr/0003-cache-hai-tang-etag.md) (B2), [ADR-0004](../adr/0004-cache-token-chia-se.md) (B3), [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md) (B4), [ADR-0007](../adr/0007-bao-ve-dang-nhap.md) (B5), [ADR-0008](../adr/0008-xuat-so-do-bat-dong-bo.md) (B6), [ADR-0009](../adr/0009-luu-phien-ban-theo-noi-dung.md) (B7) |
 | Mốc so sánh | [Đánh giá hiện trạng](danh-gia-hien-trang.md) (C0, phiên M0) |
@@ -25,7 +25,7 @@
   Chỗ sửa thứ nhất đã được kiểm lại ở phiên `b5` (mục 9.5): không còn body nào ra file tạm, p99 sau Nginx từ 54 xuống 35-44 ms.
 - **B5 (bảo vệ phần đăng nhập): hết sụp đổ, nhưng chưa đạt mức "tăng không quá 20%"** (mục 9). Một cơn bão 100 lần đăng nhập mỗi giây trong 60 giây làm hệ thống không có B5 sụp hẳn: p95 của các endpoint khác từ 15 ms lên 10,5 **giây**, 20 nghìn request không gửi được, 0,5% lỗi, 20-30 giây sau bão mới hồi lại. Có B5 (bulkhead 1 phép băm), p95 chỉ từ 16 lên 31 ms, không lỗi, hồi ngay khi bão tan. Mỗi tài khoản bị dò chịu đúng 5 lần sai, 94% lượt dò từ ít địa chỉ bị chặn trước khi băm. Cái giá: chỉ 21% lượt đăng nhập thật thành công trong bão, còn lại nhận 503 kèm `Retry-After`. Bulkhead 2 cho đăng nhập thật qua nhiều hơn (35%) nhưng p95 các endpoint khác lên 45 ms, nên mặc định giữ 1 trên máy 3 CPU. Khi không có bão, B5 không tốn gì đo được.
 - **B6 (xuất sơ đồ qua hàng đợi): API không còn sụp vì một đợt xuất, mọi yêu cầu có file, nhưng p95 vẫn tăng 64%** (mục 10). 30 yêu cầu xuất PNG sơ đồ lớn trong 10 giây, vẽ ngay trong request, làm 30 lần vẽ chạy cùng lúc trong app: app hết heap 2 GB, p95 của các endpoint khác từ 11 lên 238 ms, một phần ba yêu cầu xuất không có file (500, 504). Qua hàng đợi với một worker riêng, p95 chỉ từ 11 lên 18 ms, không lỗi, 30/30 có file sau 19 giây (p50), và giết worker giữa chừng thì job được làm lại, không mất job nào. Mức "tăng không quá 20%" chưa đạt vì worker vẽ trên chính các CPU của API: `nice` chia phần CPU nhưng không tách được hai luồng hyper-thread của một nhân. Worker thứ hai trên cùng máy không xuất nhanh hơn mà làm API chậm thêm.
-- **B7 (lưu phiên bản theo nội dung): khử trùng lặp đúng, nhưng chỉ giảm 13% dung lượng** (mục 11, đo trên máy dev). Mỗi nội dung khác nhau của một sơ đồ chỉ còn lưu một lần, nên bản sao lưu khi khôi phục và lần lưu không sửa gì gần như không tốn chỗ. Với lịch sử 50 lần "sửa 2% rồi lưu" và khôi phục sau mỗi 5 lần, 15% số phiên bản là bản trùng, và dung lượng giảm đúng chừng đó (−13% sau phần hash và index), xa mức −50% của QA-ST1: các phiên bản khác nhau một chút thì khử trùng lặp nguyên khối không gộp được. LZ4 lưu nhiều hơn pglz 18% nên không bật. Độ trễ và thời gian migration trên dữ liệu chuẩn chờ phiên Kaggle `b7`.
+- **B7 giảm 15% dung lượng phiên bản trên Kaggle, dưới mục tiêu giảm 50% của QA-ST1.** Với 1.000 sơ đồ trong WH, 9.000 bản sao lưu dùng lại nội dung đã có. Trên W3, p95 lưu phiên bản tăng từ 47,0 lên 60,2 ms (+28%), còn khôi phục và xem phiên bản nằm trong khoảng dao động của mốc trước B7. LZ4 tăng khoảng 17% dung lượng so với pglz trong WH. Migration V7 mất 46,9 giây trên 148.345 phiên bản. [Chi tiết B7](#11-b7-lưu-phiên-bản-theo-nội-dung)
 
 ## 2. Phiên đo
 
@@ -42,6 +42,7 @@
 | C3 | `v2.2-b2` (`3aa8d6a`), B2 | `--diagramio.cache.mode=two-level` |
 
 - 2 lần lặp cho mỗi phép đo, các cấu hình chạy xen kẽ; warm-up 60 giây, đo 180 giây. Tổng 56 lần chạy, khoảng 4,7 giờ (14:45 tới 19:25 UTC, kể cả cài đặt, build và nạp dữ liệu). Các bảng dưới là trung vị qua các lần lặp (khoảng min-max trong báo cáo đầy đủ).
+- Phiên B7 chạy trên cùng loại máy Kaggle CPU với dữ liệu chuẩn scale 1,0, seed 20261123. Ma trận chạy xen kẽ 16 lượt, mỗi cặp cấu hình và kịch bản lặp hai lần. Từ đầu ma trận đến khi có báo cáo mất 112 phút, chưa tính cài đặt. [Báo cáo phiên `b7`](../../bench/results/20261207-201055-b7/report.md)
 
 ## 3. B1: C0 → C1
 
@@ -165,7 +166,7 @@ W1 gần như toàn là ghi, nên cache L1 không giúp được (chênh lệch 
 | QA-P3 | Danh sách, tìm kiếm p95 ≤ 50 ms, không đọc `data` | W2 400 req/s, C1: 7,6 / 25,7 / 15,0 ms; kế hoạch là quét index, không chạm `data` | **Đạt** |
 | QA-R1 | W5 (bão đăng nhập): p95 các endpoint khác tăng ≤ 20%; chặn sau 5 lần sai mỗi email | C5: đúng 5 lần sai được kiểm tra mỗi tài khoản; p95 16 → 31 ms (+106%), không lỗi. Không có B5: p95 15 ms → 10,5 s, 0,5% lỗi | **Đạt một phần**: chặn đúng 5 lần; p95 tăng gấp đôi thay vì sụp đổ, chưa tới mức 20% (mục 9.2) |
 | QA-P4 | W6 (30 yêu cầu xuất PNG sơ đồ lớn trong 10 giây): p95 các endpoint khác tăng ≤ 20%, 100% job xong | C6 (hàng đợi, 1 worker): p95 11,0 → 17,9 ms (+64%), 30/30 có file, kể cả khi giết worker giữa chừng. Đồng bộ (C6s): +2.040%, 20/30 có file, app hết heap | **Đạt một phần**: mọi job xong, API không sụp; p95 tăng 64% vì worker chung CPU với API (mục 10.5) |
-| QA-ST1 | 1.000 sơ đồ × 50 phiên bản (mỗi lần sửa ~2%) kèm khôi phục: dung lượng bảng phiên bản giảm ≥ 50% | Máy dev, 200 sơ đồ cùng lịch sử: 109,0 → 94,7 MB (−13%); 1.800 bản sao lưu không thêm nội dung nào. LZ4: +2% so với trước B7 | **Không đạt**: khử trùng lặp chỉ gộp bản trùng hệt (15% số phiên bản); cần delta để gộp các phiên bản khác nhau một chút (mục 11.3) |
+| QA-ST1 | 1.000 sơ đồ × 50 phiên bản (mỗi lần sửa ~2%) kèm khôi phục, mục tiêu giảm dung lượng ≥ 50% | Kaggle WH: C6 550,7 MB → C7 468,0 MB (−15,0%), C7z 548,3 MB (−0,4%). C7 và C7z dùng lại nội dung cho 9.000 bản sao lưu. | **Không đạt.** Bản trùng chiếm 15,3% số phiên bản. Khử trùng lặp nguyên khối chỉ gộp các bản trùng hệt. [Mục 11.2](#112-dung-lượng-qa-st1) |
 | QA-M1 | Domain không import thư viện mới; `ArchitectureTest` xanh | Xanh ở mọi commit | **Đạt** |
 
 Số câu lệnh của W3 chỉ giảm 31% ở B1 vì mỗi lần mở sơ đồ vẫn cần một câu đọc nội dung. B1 bỏ các lần đọc thừa và lượng dữ liệu đi kèm, không bỏ được chính lần đọc đó; việc đó thuộc về B2 (cache), và cộng cả hai thì số câu lệnh giảm 58%.
@@ -509,34 +510,72 @@ SCHED_IDLE là lớp lập lịch của Linux cho việc chỉ chạy khi CPU r�
 
 ### 11.1 Thay đổi và cách đo
 
-Trước B7 mỗi phiên bản là một bản sao đầy đủ của `data` (PostgreSQL nén bằng pglz trong TOAST). Từ B7 ([ADR-0009](../adr/0009-luu-phien-ban-theo-noi-dung.md)), mỗi nội dung khác nhau của một sơ đồ lưu một lần trong `diagram_contents`, khóa là sơ đồ và SHA-256 của nội dung (app tính khi ghi sơ đồ), phiên bản chỉ giữ hash; snapshot vẫn là một câu lệnh chép trong CSDL. Ma trận `b7` so ba cấu hình, đều một instance sau Nginx, cache `two-level`:
-- C6: `v2.6.1`, trước B7;
-- C7: B7, nén pglz như trước;
-- C7z: như C7, CSDL nén giá trị mới bằng LZ4 (`default_toast_compression`).
+Phiên Kaggle [`20261207-201055-b7`](../../bench/results/20261207-201055-b7/report.md) chạy trên Intel Xeon 2,20 GHz, 4 vCPU, RAM 31 GiB; CPU 0–2 cho app, PostgreSQL, Redis và Nginx, CPU 3 cho k6 và bộ thu số liệu. Mỗi cấu hình dùng một instance sau Nginx, cache `two-level`, heap 2 GiB và pool 12 kết nối.
 
-Kịch bản mới WH sinh lịch sử qua API: mỗi sơ đồ mới (80% S, 18% M, 2% L như dữ liệu chuẩn) đi 50 vòng "sửa khoảng 2% số node bằng PUT rồi lưu phiên bản", sau mỗi 5 vòng khôi phục một phiên bản cũ hơn (server tự lưu trạng thái hiện tại thành bản sao lưu) rồi sửa tiếp từ đó. Nội dung lấy từ bộ sinh có seed theo số thứ tự sơ đồ, nên mọi cấu hình làm đúng cùng một việc. Dung lượng là phần tăng của `diagram_versions` cộng `diagram_contents` (gồm TOAST và index) từ ngay trước k6 tới sau khi app dừng.
+| Cấu hình | Mã | Lưu trữ phiên bản |
+|---|---|---|
+| C6 | `v2.6.1` (`e2f722f`) | Một bản sao đầy đủ mỗi phiên bản, pglz |
+| C7 | `v2.7-b7` (`0a5cf47`) | Khử trùng lặp theo `(diagram_id, SHA-256)`, pglz |
+| C7z | `v2.7-b7` (`0a5cf47`) | Như C7, PostgreSQL nén giá trị mới bằng LZ4 |
 
-### 11.2 Dung lượng (QA-ST1), chạy thử trên máy dev
+Ứng dụng tính hash khi ghi sơ đồ. Snapshot giữ một câu SQL chép nội dung trong CSDL và thêm dòng phiên bản trỏ tới hash. [ADR-0009](../adr/0009-luu-phien-ban-theo-noi-dung.md)
 
-Phiên Kaggle chưa chạy. Ma trận `b7` thu nhỏ trên máy dev (Docker trên Windows, scale 0,02, 200 sơ đồ thay vì 1.000, cùng tỉ lệ cỡ). Dung lượng không phụ thuộc máy vì nội dung là xác định; cả ba cấu hình lưu đúng 10.000 phiên bản và 1.800 bản sao lưu.
+WH tạo 1.000 sơ đồ mới (80% S, 18% M, 2% L), mỗi sơ đồ đi 50 vòng sửa khoảng 2% số node qua PUT rồi lưu phiên bản. Sau các vòng 5, 10, …, 45, kịch bản khôi phục một phiên bản cũ, sinh thêm một bản sao lưu trạng thái hiện tại. Cả ba cấu hình nhận cùng nội dung (seed 20261207) và chạy 16 VU tới khi hết việc. W3 chạy 20 req/s trên cả ba cấu hình, còn W2 chạy 400 req/s trên C6 và C7. W2 và W3 làm ấm 180 giây rồi đo 180 giây. WH bỏ 60 giây đầu khi tính độ trễ và tính dung lượng cho cả lượt.
 
-| Cấu hình | Dòng nội dung thêm | Tăng `diagram_versions` | Tăng `diagram_contents` | Tổng | Mỗi phiên bản | So với C6 |
+**Tính hợp lệ.** Cả 16 lượt hoàn tất, với 0 lỗi HTTP được ghi trong pha đo. Cả 6 lượt WH đạt 0,98–0,99 CPU k6, cao hơn ngưỡng cảnh báo 0,8. Mỗi lượt vẫn hoàn thành đủ 1.000 sơ đồ, 50.000 lần lưu và 9.000 bản sao lưu, nên so được dung lượng. Số độ trễ WH dùng để tham khảo theo cỡ sơ đồ. W3 không có cảnh báo. Lượt `C7_w2_fixed400_r2` bị bỏ 1.891 iteration trong toàn lượt và có 30 lỗi Redis L2 (0 trong pha đo). Phần so độ trễ W2 dùng cặp lượt 1. [Báo cáo và bảng kiểm tra](../../bench/results/20261207-201055-b7/report.md#kiểm-tra-tính-hợp-lệ-của-phép-đo) · [CSV gốc](../../bench/results/20261207-201055-b7/summary.csv)
+
+### 11.2 Dung lượng (QA-ST1)
+
+Dung lượng là phần tăng của `diagram_versions` và `diagram_contents`, gồm TOAST và index, từ trước khi chạy k6 đến sau khi app dừng. Số trong bảng là trung vị hai lượt WH, theo đơn vị nhị phân của bộ đo.
+
+| Cấu hình | Dòng nội dung thêm | Tăng `diagram_versions` (MB) | Tăng `diagram_contents` (MB) | Tổng tăng (MB) | KB/phiên bản | So với C6 |
 |---|---|---|---|---|---|---|
-| C6 (trước B7) | – | 109,0 MB | – | 109,0 MB | 9,46 KB | |
-| C7 (B7, pglz) | 10.000 | 2,4 MB | 92,2 MB | **94,7 MB** | 8,22 KB | **−13%** |
-| C7z (B7, LZ4) | 10.000 | 2,5 MB | 109,2 MB | 111,7 MB | 9,69 KB | +2% |
+| C6 | – | 550,7 | – | 550,7 | 9,6 | – |
+| C7 | 50.000 | 2,2 | 465,8 | **468,0** | 8,1 | **−15,0%** |
+| C7z | 50.000 | 2,2 | 546,1 | 548,3 | 9,5 | −0,4% |
 
-- **Khử trùng lặp làm đúng việc**: 1.800 bản sao lưu không thêm dòng nội dung nào, mỗi bản tốn một dòng phiên bản khoảng 200 byte.
-- **QA-ST1 không đạt**: −13% thay vì −50%. Bản trùng chỉ là 1.800/11.800 = 15% số phiên bản; 10.000 phiên bản còn lại khác nhau từng đôi một. Mức lợi của B7 bằng đúng tỉ lệ bản trùng trong lịch sử thật: nhiều lần lưu không sửa gì hay khôi phục thường xuyên thì lợi hơn, mỗi lần lưu đều có sửa thì gần như không lợi.
-- **LZ4 lưu nhiều hơn pglz 18%** (C7z so với C7), gần bằng lúc chưa có B7. Khớp với số đo trên mẫu dữ liệu trước khi làm (+23%), nên LZ4 không bật mặc định.
-- **Lợi ích phụ thuộc kiểu lịch sử**: W2 và W3 trong cùng phiên chọn thao tác ngẫu nhiên, lưu phiên bản và khôi phục không gắn với lần sửa, nên 38% và 51% phiên bản là bản trùng và dung lượng mỗi phiên bản giảm 35% (9,1 → 5,9 KB) và 47% (232 → 123 KB). Đây là mẫu nhỏ (2.197 và 93 phiên bản), chỉ để thấy chiều hướng: kịch bản của QA-ST1 là trường hợp bất lợi nhất cho khử trùng lặp.
-- Migration V7 trên CSDL mẫu scale 0,02 (khoảng 3.000 phiên bản, không có bản trùng): 0,52 giây. Bảng phiên bản cộng bảng nội dung lớn hơn trước 7% vì không có gì để gộp, còn thêm hash và khóa chính.
+![Dung lượng bảng phiên bản và bảng nội dung tăng thêm trong WH](../../bench/results/20261207-201055-b7/charts/storage_wh.png)
 
-### 11.3 Còn chờ phiên Kaggle và hướng tiếp
+- **QA-ST1 không đạt.** C7 giảm 15,0%, gần với tỉ lệ trùng 9.000/59.000 (15,3%). Cả 9.000 bản sao lưu dùng lại nội dung đã lưu, còn 50.000 snapshot có nội dung riêng vì mỗi vòng đều có sửa.
+- **LZ4 tốn thêm 17% dung lượng so với pglz trong WH.** C7z gộp được cùng số bản trùng nhưng phần tiết kiệm so với C6 chỉ còn 0,4%, nên giữ pglz mặc định.
+- W3 chạy theo thời gian và có nhiều lần lưu lại nội dung cũ, nên dùng KB/phiên bản để so. C7 giảm 34% (250,2 → 164,7 KB), C7z giảm 27% (183,6 KB). Với W2, riêng cặp lượt 1 không có cảnh báo, C7 giảm 33% (7,84 → 5,22 KB/phiên bản). WH là kịch bản dùng để chấm QA-ST1. [CSV gốc](../../bench/results/20261207-201055-b7/summary.csv)
 
-Phiên `b7` (tag `v2.7-b7`, khoảng 2,5 giờ) cho: dung lượng với 1.000 sơ đồ; độ trễ lưu, khôi phục, xem phiên bản trên W3 (B7 không được làm chúng chậm hơn) và theo cỡ sơ đồ trong WH; W2 400 req/s; thời gian migration V7 trên 148.345 phiên bản của dữ liệu chuẩn. Độ trễ đo trên máy dev không dùng để kết luận.
+### 11.3 Độ trễ trên W3, WH và W2
 
-Muốn giảm dung lượng hơn nữa thì phải gộp các phiên bản khác nhau một chút: lưu delta với một bản đầy đủ sau mỗi k phiên bản (k = 10 lưu khoảng 20% so với hiện nay với lịch sử "sửa 2% mỗi lần"), đổi lại đọc và khôi phục phải dựng lại JSON trong app (ADR-0009, mục Hướng tiếp).
+W3 ở 20 req/s, p95 tính bằng ms, trung vị hai lượt (min–max):
+
+| Thao tác | C6 | C7 | C7z |
+|---|---:|---:|---:|
+| Toàn bộ request | 109,2 (105,0–113,3) | 117,5 (116,5–118,5) | 94,1 (89,5–98,7) |
+| Lưu phiên bản | 47,0 (46,8–47,1) | **60,2 (59,7–60,7)** | 56,7 (53,7–59,8) |
+| Khôi phục | 73,0 (67,8–78,1) | 71,9 (70,8–73,0) | 77,2 (74,7–79,6) |
+| Xem phiên bản | 39,4 (38,3–40,4) | 38,7 (37,2–40,1) | 40,9 (40,0–41,7) |
+| Sửa sơ đồ (PUT) | 164,9 (163,6–166,3) | 181,2 (173,7–188,8) | 163,9 (163,3–164,4) |
+
+![W3: p95 từng thao tác ở 20 req/s](../../bench/results/20261207-201055-b7/charts/ops_w3_20.png)
+
+- **Lưu phiên bản ở C7 chậm hơn 28%**, vượt độ dao động giữa hai lượt. Câu SQL lưu và trả nội dung tăng từ 1,8–2,1 ms lên 6,9–8,1 ms trung bình mỗi lần gọi. Câu CTE mới kiểm tra hash, chèn nội dung khi cần và thêm dòng phiên bản trong cùng câu lệnh. Đây là chi phí thấy được ở PostgreSQL. Phần tính hash trong PostgreSQL cho dữ liệu cũ và phần chèn nội dung chưa được đo riêng. p95 khôi phục và xem phiên bản ở C7 nằm trong khoảng của C6. [SQL C6](../../bench/results/20261207-201055-b7/C6_w3_fixed20_r1/pg_stat_statements.csv) · [SQL C7](../../bench/results/20261207-201055-b7/C7_w3_fixed20_r1/pg_stat_statements.csv)
+- **LZ4 hạ p95 chung của W3 từ 117,5 xuống 94,1 ms** và CPU PostgreSQL từ 0,18 xuống 0,13 nhân so với C7. p95 lưu phiên bản vẫn là 56,7 ms, cao hơn C6. Lợi ích về độ trễ đi cùng mức tăng dung lượng trong WH ở mục 11.2. [Báo cáo W3](../../bench/results/20261207-201055-b7/report.md#w3)
+- **W2 ở 400 req/s.** Cặp lượt 1 cùng đạt 400 req/s, p95 là 17,9 ms ở C6 và 17,1 ms ở C7, p99 là 51,6 và 50,2 ms. Cặp này chưa cho thấy độ trễ chung tăng. Sau khi loại lượt C7 có cảnh báo, mỗi cấu hình chỉ còn một lượt để so theo cặp. [CSV gốc](../../bench/results/20261207-201055-b7/summary.csv)
+
+WH, p95 theo cỡ sơ đồ (ms, trung vị hai lượt). Dùng các số này để đối chiếu xu hướng theo cỡ vì k6 gần hết một vCPU.
+
+| Thao tác | Cỡ | C6 | C7 | C7z |
+|---|---|---:|---:|---:|
+| Lưu phiên bản | S | 73,9 | 72,9 | 77,6 |
+| Lưu phiên bản | M | 97,3 | 97,9 | 101,4 |
+| Lưu phiên bản | L | 154,9 | 154,1 | 160,1 |
+| Khôi phục | S | 76,4 | 75,5 | 79,9 |
+| Khôi phục | M | 101,6 | 102,6 | 108,5 |
+| Khôi phục | L | 182,2 | 177,4 | 180,3 |
+
+### 11.4 Migration V7
+
+Flyway chuyển 148.345 phiên bản trong **46,888 giây**. App sẵn sàng sau **66,1 giây**, tính cả migration. Sau `VACUUM`, tổng dung lượng hai bảng phiên bản và nội dung tăng từ **604,7 lên 650,3 MB** (+7,5%), cả CSDL tăng từ **1.086,5 lên 1.132,1 MB**. Phép đo này là trên lịch sử có sẵn của CSDL mẫu; bảng trên đo phần tăng thêm khi sinh lịch sử mới qua API. V7 bỏ `diagram_versions.data` và giữ khóa độc quyền trên bảng trong lúc migrate, nên cần dừng các instance cũ khi nâng cấp. [Số đo mẫu C7](../../bench/results/20261207-201055-b7/template-C7.txt) · [ADR-0009](../adr/0009-luu-phien-ban-theo-noi-dung.md)
+
+### 11.5 Đối chiếu với lần chạy thử và hướng tiếp
+
+Mẫu 200 sơ đồ trên máy dev cho mức giảm 13% với pglz và tăng 2% với LZ4 so với C6. Phiên Kaggle giữ cùng xu hướng: dung lượng giảm theo tỉ lệ bản trùng, còn LZ4 gần bằng C6. Với mục tiêu giảm 50% trên lịch sử mỗi lần đều có sửa, hướng tiếp là lưu phần chênh lệch giữa các phiên bản và định kỳ lưu một bản đầy đủ. Khi đó cần đo lại chi phí tạo, đọc và khôi phục phiên bản. [ADR-0009](../adr/0009-luu-phien-ban-theo-noi-dung.md#hướng-tiếp)
 
 ## 12. Giới hạn
 
@@ -545,13 +584,13 @@ Muốn giảm dung lượng hơn nữa thì phải gộp các phiên bản khác
 - Kết luận chỉ đúng trên một máy 4 vCPU, nơi app, PostgreSQL và Redis dùng chung 3 CPU. Ở đó Redis cạnh tranh CPU với chính app. Trên máy riêng cho Redis, chi phí của C3 sẽ khác.
 - W5 chạy một instance: bulkhead giới hạn một JVM, nên trên một máy nhiều instance thì trần nhân lên. Cơn bão là tổng hợp (ba loại client với tỉ lệ cố định); tỉ lệ khác cho số khác, nhưng cơ chế (ai bị 429, ai bị 503, CPU dành cho băm) không đổi.
 - W6 đặt worker trên cùng 3 CPU với API, là trường hợp xấu nhất cho QA-P4; máy đo không có CPU nào để dành riêng cho worker mà không bớt của API. Bộ đo chạy app không có `-XX:+ExitOnOutOfMemoryError` (image Docker có), nên ở bản đồng bộ app hết heap mà vẫn sống; khi chạy thật nó sẽ thoát.
+- B7 dùng WH cho dung lượng vì cả sáu lượt hoàn tất cùng một lịch sử. k6 gần hết một vCPU, nên số độ trễ WH chỉ dùng để tham khảo. W3 là phép so độ trễ phiên bản chính; W2 chỉ có một cặp lượt phù hợp để đối chiếu (mục 11.1).
 - SLO p95 ≤ 100 ms không hợp với W3 (PUT 1 MB đã gần 150 ms). Báo cáo dùng thêm "phục vụ kịp tới" cho W3.
 - Máy ảo Kaggle có thể bị chiếm CPU giữa phiên (steal tới 10,6% trong phiên `b3`). Kiểm tra tính hợp lệ chỉ cảnh báo khi steal trung bình cả pha đo vượt 5%, nên những đợt ngắn vẫn lọt qua. Khi một chênh lệch nhỏ (dưới 10%) quan trọng, cần xem CPU k6 cho mỗi request như một tiến trình đối chứng (mục 7.3).
 
 ## 13. Việc tiếp theo
 
-1. Phiên Kaggle `b7` (tag `v2.7-b7`, khoảng 2,5 giờ): độ trễ của B7 trên W3, WH, W2, dung lượng với 1.000 sơ đồ, thời gian migration V7 trên dữ liệu chuẩn (mục 11.3).
+1. Lượt đo cuối của pha 2 (C0 so với C-final) có thêm số cho chỗ sửa 2, 3 của B4 (mục 8.5).
 2. Tùy chọn cho B6 (mục 10.7): ma trận `b6r` (tag `v2.6.1`, khoảng 1 giờ) đo worker SCHED_IDLE so với `nice 10`, để biết riêng lập lịch thì kéo p95 về được bao nhiêu trên cùng CPU.
-3. Lượt đo cuối của pha 2 (C0 so với C-final) có thêm số cho chỗ sửa 2, 3 của B4 (mục 8.5).
-4. Tùy chọn cho B5 (mục 9.2): giới hạn tốc độ băm mật khẩu thay cho số phép băm cùng lúc, nếu cần giữ các endpoint khác trong mức +20% khi có bão.
-5. Tùy chọn: ma trận `tune` (pool Hikari 20, virtual threads). Phiên `b3` cho thấy pool 10 thừa ở 400 req/s: trung bình 0,7-1,0 kết nối đang dùng, không request nào phải chờ. Vì vậy B4 dùng tổng 12 kết nối chia đều cho các instance (12, 6, 4).
+3. Tùy chọn cho B5 (mục 9.2): giới hạn tốc độ băm mật khẩu thay cho số phép băm cùng lúc, nếu cần giữ các endpoint khác trong mức +20% khi có bão.
+4. Tùy chọn: ma trận `tune` (pool Hikari 20, virtual threads). Phiên `b3` cho thấy pool 10 thừa ở 400 req/s: trung bình 0,7-1,0 kết nối đang dùng, không request nào phải chờ. Vì vậy B4 dùng tổng 12 kết nối chia đều cho các instance (12, 6, 4).

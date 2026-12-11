@@ -656,7 +656,7 @@ Báo cáo kết quả trình bày mọi bài toán theo cùng một khung: kịc
   - [x] Số đo trên Kaggle (phiên `b6`, [kết quả](pha-2/ket-qua.md) mục 10): vẽ trong request làm app hết heap và p95 các endpoint khác lên 238 ms; hàng đợi giữ ở 18 ms, 30/30 job xong kể cả khi giết worker giữa chừng; mức tăng ≤ 20% của QA-P4 chưa đạt (+64%) vì worker chung CPU với API, chỉ hạ độ ưu tiên (`nice`) thì không đủ; worker thứ hai trên cùng máy không thêm năng lực
   - [ ] Tùy chọn: đo lại với worker SCHED_IDLE thay cho `nice` (ma trận `b6r`, tag `v2.6.1`)
 - [x] B7: khử trùng lặp theo SHA-256 trong từng sơ đồ (`diagram_contents`, migration V7), hash do app tính khi ghi, snapshot vẫn một câu lệnh; LZ4 là cấu hình của CSDL, không bật mặc định; kịch bản WH và ma trận `b7` ([ADR-0009](adr/0009-luu-phien-ban-theo-noi-dung.md), tag `v2.7-b7`)
-  - [ ] Số đo trên Kaggle (ma trận `b7`): dung lượng (QA-ST1), độ trễ lưu, khôi phục, xem phiên bản trên W3, thời gian migration trên dữ liệu chuẩn
+  - [x] Số đo trên Kaggle (ma trận `b7`, [kết quả](pha-2/ket-qua.md#11-b7-lưu-phiên-bản-theo-nội-dung)): WH giảm 15% dung lượng (QA-ST1 chưa đạt mục tiêu 50%), W3 có p95 lưu phiên bản tăng 28%, khôi phục và xem phiên bản nằm trong khoảng dao động của mốc cũ. Migration V7 mất 46,9 giây trên 148.345 phiên bản.
 
 **Could**
 - [ ] B8: PATCH thao tác, WebSocket + STOMP, Redis pub/sub, `diagram_ops`, test hội tụ, W4

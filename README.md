@@ -356,14 +356,16 @@ Kết quả B6 (phiên `b6`, [ket-qua.md](docs/pha-2/ket-qua.md) mục 10), W2 4
 
 Hàng đợi giữ được API và không mất job nào, kể cả khi worker bị `kill -9` giữa lúc vẽ. Mức "p95 tăng không quá 20%" của QA-P4 chưa đạt: worker vẽ trên chính các CPU của API, và hạ độ ưu tiên (`nice`) không tách được hai luồng hyper-thread của một nhân. Worker thứ hai trên cùng máy không xuất nhanh hơn mà làm API chậm thêm; khi chạy thật, worker nên có CPU riêng.
 
-Kết quả B7 (dung lượng, chạy thử trên máy dev, [ket-qua.md](docs/pha-2/ket-qua.md) mục 11): 200 sơ đồ, mỗi sơ đồ 50 lần "sửa 2% rồi lưu phiên bản" và khôi phục sau mỗi 5 lần, cùng một chuỗi nội dung ở cả ba cấu hình:
+Phiên Kaggle `b7` đo WH trên 1.000 sơ đồ, mỗi sơ đồ 50 lần sửa khoảng 2% rồi lưu phiên bản, kèm khôi phục. W3 đo độ trễ với sơ đồ lớn ở 20 req/s. [Kết quả B7](docs/pha-2/ket-qua.md#11-b7-lưu-phiên-bản-theo-nội-dung) · [Báo cáo phiên](bench/results/20261207-201055-b7/report.md)
 
 | | Trước B7 | B7 (pglz) | B7 với LZ4 |
 |---|---|---|---|
-| Dung lượng phiên bản tăng thêm | 109,0 MB | **94,7 MB (−13%)** | 111,7 MB (+2%) |
-| Nội dung lưu thêm cho 1.800 bản sao lưu khi khôi phục | 1.800 bản sao đầy đủ | **0** (mỗi bản một dòng khoảng 200 byte) | 0 |
+| Dung lượng phiên bản tăng thêm (WH) | 550,7 MB | **468,0 MB (−15,0%)** | 548,3 MB (−0,4%) |
+| Nội dung lưu thêm cho 9.000 bản sao lưu khi khôi phục (WH) | 9.000 bản sao đầy đủ | **0** | **0** |
+| p95 lưu phiên bản (W3) | 47,0 ms | 60,2 ms (+28%) | 56,7 ms |
+| p95 khôi phục / xem phiên bản (W3) | 73,0 / 39,4 ms | 71,9 / 38,7 ms | 77,2 / 40,9 ms |
 
-Bản trùng không còn tốn chỗ, nhưng chỉ 15% số phiên bản là bản trùng; các phiên bản khác nhau một chút thì khử trùng lặp nguyên khối không gộp được, nên mức "giảm ≥ 50%" của QA-ST1 không đạt (cần lưu delta). Trong hỗn hợp W2, W3, nơi lưu phiên bản và khôi phục không gắn với lần sửa, 38-51% phiên bản là bản trùng và dung lượng mỗi phiên bản giảm 35-47%. Độ trễ và thời gian migration trên dữ liệu chuẩn chờ phiên Kaggle `b7`.
+**QA-ST1 chưa đạt mục tiêu giảm ít nhất 50%.** WH có 15,3% bản trùng và B7 gộp được đúng các bản này. Giữ pglz mặc định vì LZ4 làm dung lượng WH tăng 17% so với C7. Migration V7 mất 46,9 giây trên 148.345 phiên bản. [Chi tiết dung lượng, độ trễ và migration](docs/pha-2/ket-qua.md#112-dung-lượng-qa-st1)
 
 Số đo pha 1 (Locust trên Kaggle, commit `ca41f27`) được giữ trong [docs/pha-1/kiem-thu-tai-locust.md](docs/pha-1/kiem-thu-tai-locust.md) để tham khảo. Không so trực tiếp với pha 2: Locust, app và CSDL dùng chung CPU, kịch bản 100% ghi trên CSDL gần rỗng. Cùng chuỗi request ở 10 người dùng, Locust chỉ đẩy được 330 req/s còn k6 đẩy được 1.503 req/s, tức là số pha 1 chủ yếu đo giới hạn của công cụ tạo tải.
 
@@ -387,7 +389,7 @@ Kế hoạch chi tiết: [docs/ke-hoach-pha-2.md](docs/ke-hoach-pha-2.md). Các 
 | B4 | Chạy nhiều instance sau Nginx, tắt máy êm, sẵn sàng khi một instance chết | Xong, đã đo: một instance chết chỉ mất 1 request, ổn định lại sau 1 giây; 3 chỗ sửa sau phiên đo, chỗ sửa Nginx đã kiểm lại ở phiên `b5` | [0006](docs/adr/0006-mo-rong-ngang-san-sang.md) |
 | B5 | Đăng nhập (BCrypt) chiếm hết CPU, không chống dò mật khẩu, refresh token bị đánh cắp vẫn dùng được | Xong, đã đo: bão đăng nhập không còn làm sụp hệ thống (p95 các endpoint khác 10,5 giây → 31 ms), chặn đúng sau 5 lần sai; mức tăng p95 ≤ 20% chưa đạt trên máy 3 CPU | [0007](docs/adr/0007-bao-ve-dang-nhap.md) |
 | B6 | Xuất PNG/SVG/PDF là việc nặng (hàng trăm ms tới vài giây CPU mỗi sơ đồ lớn), vẽ trong request làm chậm cả hệ thống | Xong, đã đo: vẽ trong request làm app hết heap, p95 các endpoint khác lên 238 ms; hàng đợi giữ ở 18 ms, mọi job xong kể cả khi giết worker; mức tăng p95 ≤ 20% chưa đạt khi worker chung CPU với API | [0008](docs/adr/0008-xuat-so-do-bat-dong-bo.md) |
-| B7 | Mỗi phiên bản là một bản sao đầy đủ của `data`, kể cả khi trùng hệt một bản đã có (bản sao lưu khi khôi phục) | Xong; dung lượng đo trên máy dev: bản trùng không còn tốn chỗ, dung lượng phiên bản −13% với lịch sử 50 lần sửa 2%; mức −50% không đạt vì các phiên bản khác nhau một chút không gộp được; LZ4 lưu nhiều hơn 18% nên không bật. Độ trễ chờ phiên Kaggle `b7` | [0009](docs/adr/0009-luu-phien-ban-theo-noi-dung.md) |
+| B7 | Mỗi phiên bản là một bản sao đầy đủ của `data`, kể cả bản sao lưu khi khôi phục | Đã triển khai và đo trên Kaggle. WH giảm 15% dung lượng, dưới mục tiêu giảm 50%. W3 có p95 lưu phiên bản tăng 28%, độ trễ khôi phục và xem phiên bản trong khoảng dao động của mốc cũ. Migration V7 mất 46,9 giây. | [0009](docs/adr/0009-luu-phien-ban-theo-noi-dung.md) |
 | B8 | Cộng tác thời gian thực theo thao tác (tùy chọn) | Chưa làm | |
 
 Kết quả không phụ thuộc phần cứng (đo bằng test, sơ đồ 50 KB):
@@ -408,7 +410,7 @@ Kết quả không phụ thuộc phần cứng (đo bằng test, sơ đồ 50 KB
 
 - [docs/openapi.yaml](docs/openapi.yaml): đặc tả API dạng OpenAPI 3.1. Xem trực quan bằng cách mở file trong [Swagger Editor](https://editor.swagger.io) (File, Import file) hoặc extension OpenAPI của VS Code.
 - [docs/luong-nghiep-vu.md](docs/luong-nghiep-vu.md): flowchart các luồng xác thực, phân quyền, cập nhật sơ đồ, phiên bản, chia sẻ và xuất sơ đồ.
-- [docs/viec-tiep-theo.md](docs/viec-tiep-theo.md): bàn giao, các việc còn lại của pha 2 (phiên Kaggle `b7`, lượt đo cuối, tài liệu, B8 tùy chọn) và cách làm từng việc.
+- [docs/viec-tiep-theo.md](docs/viec-tiep-theo.md): tiến độ và cách làm các việc còn lại của pha 2 (lượt đo cuối, tài liệu, B8 tùy chọn).
 - [docs/ke-hoach-pha-2.md](docs/ke-hoach-pha-2.md): kế hoạch pha 2; [docs/pha-2/danh-gia-hien-trang.md](docs/pha-2/danh-gia-hien-trang.md): đánh giá hiện trạng và số đo C0.
 - [docs/adr/](docs/adr/): ADR-0001 (phương pháp đo), ADR-0002 (truy cập dữ liệu), ADR-0003 (cache hai tầng, ETag), ADR-0004 (cache token chia sẻ), ADR-0005 (rà soát và gia cố), ADR-0006 (nhiều instance, sẵn sàng), ADR-0007 (bảo vệ đăng nhập), ADR-0008 (xuất sơ đồ bất đồng bộ), ADR-0009 (lưu phiên bản theo nội dung).
 - [bench/README.md](bench/README.md): cách chạy bộ đo trên Kaggle và trên máy.

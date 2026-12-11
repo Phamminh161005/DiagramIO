@@ -1,6 +1,6 @@
 # ADR-0009: Lưu nội dung phiên bản một lần cho mỗi sơ đồ, khóa bằng SHA-256 (B7)
 
-- Trạng thái: Đã triển khai; dung lượng đã đo trên máy dev (mục Đo), độ trễ và thời gian migration chờ phiên Kaggle `b7`. Dung lượng phiên bản giảm 13% với lịch sử của WH; mức "giảm ≥ 50%" của QA-ST1 không đạt, vì khử trùng lặp chỉ gộp được bản trùng hệt
+- Trạng thái: Đã triển khai và đo trên Kaggle. WH giảm 15% dung lượng, dưới mục tiêu giảm 50% của QA-ST1. W3 có p95 lưu phiên bản tăng 28%. [Kết quả B7](../pha-2/ket-qua.md#11-b7-lưu-phiên-bản-theo-nội-dung)
 - Mốc: B7 trong [kế hoạch pha 2](../ke-hoach-pha-2.md)
 - Phạm vi: thay đổi cách lưu, không đổi API; hai điểm khác kế hoạch (phạm vi khử trùng lặp, nén LZ4) ghi ở mục Quyết định
 - Liên quan: [ADR-0002](0002-toi-uu-truy-cap-du-lieu.md) (chép `data` ngay trong CSDL), [ADR-0003](0003-cache-hai-tang-etag.md) (cache phiên bản), [ADR-0006](0006-mo-rong-ngang-san-sang.md) (khởi động lại cuốn chiếu), [ADR-0001](0001-phuong-phap-do.md) (phương pháp đo)
@@ -103,7 +103,7 @@ V7 tính hash từ dạng text của `jsonb` cho mọi phiên bản đã có, ch
 
 ## Hệ quả
 
-- **Chỉ gộp được bản trùng hệt.** Lợi ích bằng tỉ lệ bản trùng: với lịch sử "sửa 2% rồi lưu, khôi phục sau mỗi 5 lần lưu" của WH, 9/59 phiên bản là bản sao lưu, nên dung lượng chỉ giảm 13% (đo trên máy dev; 15% trừ phần hash và index). Mức "giảm ≥ 50%" của QA-ST1 cần lưu theo delta (hướng tiếp, mục Đo).
+- **Chỉ gộp được bản trùng hệt.** Trong WH, 9.000/59.000 phiên bản là bản sao lưu dùng lại nội dung đã có. Dung lượng giảm 15% trên Kaggle. Lưu delta là hướng tiếp để giảm thêm trên lịch sử có nhiều bản chỉ khác nhau một chút.
 - **Bảng phiên bản hẹp lại**: lịch sử của một sơ đồ nằm liền nhau sau `CLUSTER`, đọc danh sách phiên bản chạm ít trang hơn.
 - **Mọi đường ghi `diagrams.data` phải đặt `content_hash`** (quy tắc trong `AGENTS.md`); thiếu thì không sai (snapshot tự tính trong CSDL) nhưng chậm hơn. Ba đường hiện có: tạo, sửa (`UPDATE ... WHERE version = :expected`), khôi phục.
 - **Mỗi lần tạo và sửa sơ đồ tốn thêm một lần băm** (khoảng 1,7 ms cho 1 MB, ngoài transaction) và 32 byte mỗi dòng.
@@ -139,10 +139,16 @@ Ma trận `b7` thu nhỏ trên máy dev (Docker trên Windows, dữ liệu scale
 
 ### Phiên Kaggle `b7`
 
-Chờ chạy (tag `v2.7-b7`, khoảng 2,5 giờ): dung lượng với 1.000 sơ đồ, độ trễ lưu, khôi phục, xem phiên bản trên W3 (không được tệ hơn C6), W2 400 req/s, thời gian migration V7 trên dữ liệu chuẩn (148.345 phiên bản).
+Phiên [`20261207-201055-b7`](../../bench/results/20261207-201055-b7/report.md) chạy tag `v2.7-b7`, với C6 (`v2.6.1`) làm mốc. Cả ba cấu hình hoàn tất WH với 1.000 sơ đồ và 59.000 phiên bản mỗi lượt. C7 (pglz) giảm từ 550,7 xuống 468,0 MB (−15,0%), dùng lại nội dung cho cả 9.000 bản sao lưu. C7z (LZ4) tăng lên 548,3 MB, cao hơn 17% so với C7. Mức giảm dung lượng và số phiên bản trùng là lý do giữ pglz mặc định.
+
+W3 ở 20 req/s cho thấy p95 lưu phiên bản 47,0 → 60,2 ms ở C7 (+28%). Câu SQL snapshot thực hiện thêm bước chèn nội dung theo hash, với thời gian trung bình mỗi lần gọi tăng từ 1,8–2,1 lên 6,9–8,1 ms trong hai lượt. p95 khôi phục 73,0 → 71,9 ms và xem phiên bản 39,4 → 38,7 ms nằm trong khoảng dao động của C6. LZ4 hạ p95 chung của W3 xuống 94,1 ms so với 117,5 ms ở C7, còn p95 lưu phiên bản là 56,7 ms.
+
+Ở W2 400 req/s, cặp lượt 1 có p95 17,9 → 17,1 ms. Lượt 2 của C7 bị bỏ 1.891 iteration nên chỉ dùng cặp lượt 1 để so. Với WH, k6 đạt 0,98–0,99 CPU trong cả sáu lượt; số độ trễ theo cỡ sơ đồ dùng để tham khảo, còn phép so dung lượng dùng đủ hai lượt vì các cấu hình hoàn thành cùng khối lượng công việc. [Phân tích độ trễ](../pha-2/ket-qua.md#113-độ-trễ-trên-w3-wh-và-w2)
+
+Migration V7 trên 148.345 phiên bản mất 46,888 giây và app sẵn sàng sau 66,1 giây (gồm migration). Sau `VACUUM`, tổng kích thước hai bảng phiên bản và nội dung tăng từ 604,7 lên 650,3 MB. [Số đo migration](../../bench/results/20261207-201055-b7/template-C7.txt)
 
 ### Hướng tiếp
 
 1. **Muốn giảm ≥ 50% thì phải gộp các phiên bản khác nhau một chút.** Cách hợp lý là delta với một bản đầy đủ sau mỗi k phiên bản: với lịch sử "sửa 2% mỗi lần", một patch khoảng 2% JSON gốc, cỡ một phần mười bản đã nén bằng pglz (nén khoảng 4 lần), nên k = 10 lưu khoảng 20% so với hiện nay. Cái giá: đọc hay khôi phục một phiên bản phải dựng lại JSON trong app từ bản đầy đủ gần nhất cộng tối đa k-1 patch (mất cách chép trong CSDL của B1), và snapshot phải tính patch từ bản trước. Lưu theo phần tử (mỗi node, edge một dòng có hash, phiên bản là danh sách hash) lợi ít hơn: riêng danh sách 32 byte mỗi phần tử của sơ đồ L (vài nghìn node) đã cỡ một phần ba bản nén. Đáng làm khi dung lượng phiên bản thật sự là vấn đề; số đo của WH cho biết lợi được bao nhiêu.
 2. **Chính sách giữ** cho bản sao lưu tự động hay phiên bản cũ: cần quyết định về sản phẩm (phiên bản đang là bất biến).
-3. **LZ4** chỉ khi W3 cho thấy độ trễ lưu, khôi phục, xem phiên bản lợi rõ đủ bù 18% dung lượng.
+3. **LZ4** có thể cân nhắc cho cấu hình ưu tiên p95 chung trên W3 và chấp nhận tăng khoảng 17% dung lượng phiên bản trong WH. Cấu hình mặc định tiếp tục dùng pglz.

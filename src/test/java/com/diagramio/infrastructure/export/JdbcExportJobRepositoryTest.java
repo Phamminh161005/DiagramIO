@@ -273,8 +273,9 @@ class JdbcExportJobRepositoryTest {
 
     private static UUID insertDiagram(String title, String data, int version) {
         UUID id = UUID.randomUUID();
-        jdbc.update("INSERT INTO diagrams (id, title, diagram_type, data, version, owner_id) VALUES (?, ?, 'ERD',"
-                + " CAST(? AS jsonb), ?, ?)", id, title, data, version, SAMPLE_USER);
+        jdbc.update("INSERT INTO diagrams (id, title, diagram_type, data, content_hash, version, owner_id) VALUES (?, ?,"
+                + " 'ERD', CAST(? AS jsonb), sha256(convert_to(?, 'UTF8')), ?, ?)", id, title, data, data, version,
+                SAMPLE_USER);
         return id;
     }
 }

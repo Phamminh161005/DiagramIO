@@ -1,6 +1,7 @@
 package com.diagramio.infrastructure;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.diagramio.TestDatabase;
 import com.diagramio.domain.access.Caller;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -107,21 +109,16 @@ class VersionContentStorageTest {
     }
 
     @Test
-    void dataWrittenBeforeB7IsHashedInTheDatabaseWhenSnapshotted() {
+    void aDiagramRowCannotBeWrittenWithoutItsContentHash() {
         Diagram diagram = newDiagram(JSON_A);
-        // Dòng ghi trước migration V7 chưa có hash
-        jdbc.update("UPDATE diagrams SET content_hash = NULL WHERE id = ?", diagram.getId());
 
-        DiagramVersion first = versionService.createVersion(diagram.getId(), null, null, OWNER);
-        DiagramVersion second = versionService.createVersion(diagram.getId(), null, null, OWNER);
-
-        byte[] databaseHash = jdbc.queryForObject(
-                "SELECT sha256(convert_to(data::text, 'UTF8')) FROM diagrams WHERE id = ?", byte[].class,
-                diagram.getId());
-        assertThat(versionHash(first.id())).isEqualTo(databaseHash).isEqualTo(versionHash(second.id()));
-        assertThat(contents(diagram.getId())).isEqualTo(1);
-        assertThat(jsonOfVersion(diagram, first)).isEqualTo(storedJson(diagram.getId()));
-        assertThat(currentHash(diagram.getId())).as("snapshot không ghi vào bảng diagrams").isNull();
+        // V8: snapshot đọc hash thay vì băm data trong CSDL, nên mọi dòng phải có hash
+        assertThatThrownBy(() -> jdbc.update("UPDATE diagrams SET content_hash = NULL WHERE id = ?", diagram.getId()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO diagrams (id, title, diagram_type, owner_id) "
+                + "VALUES (?, 'no hash', 'ERD', ?)", UUID.randomUUID(), SEED_USER))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(currentHash(diagram.getId())).isNotNull();
     }
 
     @Test

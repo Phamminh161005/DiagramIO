@@ -93,7 +93,7 @@ src/main/java/com/diagramio/
                      ShutdownConfig
 src/main/resources/db/migration/   V1__create_tables.sql, V2__seed_sample_user.sql, V3__create_refresh_tokens.sql,
                                    V4__phase2_indexes.sql, V5__refresh_token_family.sql, V6__export_jobs.sql,
-                                   V7__version_contents.sql
+                                   V7__version_contents.sql, V8__diagram_content_hash_not_null.sql
 ```
 
 Các điểm thiết kế chính:
@@ -362,8 +362,10 @@ Phiên Kaggle `b7` đo WH trên 1.000 sơ đồ, mỗi sơ đồ 50 lần sửa 
 |---|---|---|---|
 | Dung lượng phiên bản tăng thêm (WH) | 550,7 MB | **468,0 MB (−15,0%)** | 548,3 MB (−0,4%) |
 | Nội dung lưu thêm cho 9.000 bản sao lưu khi khôi phục (WH) | 9.000 bản sao đầy đủ | **0** | **0** |
-| p95 lưu phiên bản (W3) | 47,0 ms | 60,2 ms (+28%) | 56,7 ms |
+| p95 lưu phiên bản (W3) | 47,0 ms | 60,2 ms (+28%)¹ | 56,7 ms |
 | p95 khôi phục / xem phiên bản (W3) | 73,0 / 39,4 ms | 71,9 / 38,7 ms | 77,2 / 40,9 ms |
+
+¹ Do CSDL phải băm các sơ đồ ghi trước B7 ở mỗi lần snapshot, không phải do khử trùng lặp (WH, nơi mọi sơ đồ đã có hash, không chậm đi). Migration V8 điền hash một lần, snapshot không còn băm trong CSDL ([ADR-0009](docs/adr/0009-luu-phien-ban-theo-noi-dung.md) mục 7).
 
 **QA-ST1 chưa đạt mục tiêu giảm ít nhất 50%.** WH có 15,3% bản trùng và B7 gộp được đúng các bản này. Giữ pglz mặc định vì LZ4 làm dung lượng WH tăng 17% so với C7. Migration V7 mất 46,9 giây trên 148.345 phiên bản. [Chi tiết dung lượng, độ trễ và migration](docs/pha-2/ket-qua.md#112-dung-lượng-qa-st1)
 
@@ -389,7 +391,7 @@ Kế hoạch chi tiết: [docs/ke-hoach-pha-2.md](docs/ke-hoach-pha-2.md). Các 
 | B4 | Chạy nhiều instance sau Nginx, tắt máy êm, sẵn sàng khi một instance chết | Xong, đã đo: một instance chết chỉ mất 1 request, ổn định lại sau 1 giây; 3 chỗ sửa sau phiên đo, chỗ sửa Nginx đã kiểm lại ở phiên `b5` | [0006](docs/adr/0006-mo-rong-ngang-san-sang.md) |
 | B5 | Đăng nhập (BCrypt) chiếm hết CPU, không chống dò mật khẩu, refresh token bị đánh cắp vẫn dùng được | Xong, đã đo: bão đăng nhập không còn làm sụp hệ thống (p95 các endpoint khác 10,5 giây → 31 ms), chặn đúng sau 5 lần sai; mức tăng p95 ≤ 20% chưa đạt trên máy 3 CPU | [0007](docs/adr/0007-bao-ve-dang-nhap.md) |
 | B6 | Xuất PNG/SVG/PDF là việc nặng (hàng trăm ms tới vài giây CPU mỗi sơ đồ lớn), vẽ trong request làm chậm cả hệ thống | Xong, đã đo: vẽ trong request làm app hết heap, p95 các endpoint khác lên 238 ms; hàng đợi giữ ở 18 ms, mọi job xong kể cả khi giết worker; mức tăng p95 ≤ 20% chưa đạt khi worker chung CPU với API | [0008](docs/adr/0008-xuat-so-do-bat-dong-bo.md) |
-| B7 | Mỗi phiên bản là một bản sao đầy đủ của `data`, kể cả bản sao lưu khi khôi phục | Đã triển khai và đo trên Kaggle. WH giảm 15% dung lượng, dưới mục tiêu giảm 50%. W3 có p95 lưu phiên bản tăng 28%, độ trễ khôi phục và xem phiên bản trong khoảng dao động của mốc cũ. Migration V7 mất 46,9 giây. | [0009](docs/adr/0009-luu-phien-ban-theo-noi-dung.md) |
+| B7 | Mỗi phiên bản là một bản sao đầy đủ của `data`, kể cả bản sao lưu khi khôi phục | Đã triển khai và đo trên Kaggle. WH giảm 15% dung lượng, dưới mục tiêu giảm 50%. W3 có p95 lưu phiên bản tăng 28% do băm trong CSDL các sơ đồ ghi trước B7, đã sửa bằng migration V8; độ trễ khôi phục và xem phiên bản trong khoảng dao động của mốc cũ. Migration V7 mất 46,9 giây. | [0009](docs/adr/0009-luu-phien-ban-theo-noi-dung.md) |
 | B8 | Cộng tác thời gian thực theo thao tác (tùy chọn) | Chưa làm | |
 
 Kết quả không phụ thuộc phần cứng (đo bằng test, sơ đồ 50 KB):

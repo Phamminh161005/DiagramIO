@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -21,7 +22,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 /**
  * V7 (B7) trên một CSDL đã có phiên bản (máy đang chạy bản trước B7): mỗi nội dung khác nhau của một sơ đồ được chép
  * một lần sang {@code diagram_contents}, phiên bản giữ nguyên id, số thứ tự, ghi chú và trỏ tới đúng nội dung; cột
- * data cũ được bỏ và chỗ của nó được trả lại.
+ * data cũ được bỏ và chỗ của nó được trả lại. V8 điền hash cho các sơ đồ ghi trước B7, cùng cách tính với V7.
  */
 @Testcontainers(disabledWithoutDocker = true)
 class VersionContentsMigrationTest {
@@ -33,6 +34,12 @@ class VersionContentsMigrationTest {
 
     @Container
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(TestDatabase.POSTGRES_IMAGE);
+
+    @BeforeEach
+    void emptyDatabase() {
+        Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+                .cleanDisabled(false).load().clean();
+    }
 
     @Test
     void existingVersionsPointToOneStoredCopyOfEachContentOfTheirDiagram() throws SQLException {
@@ -52,7 +59,7 @@ class VersionContentsMigrationTest {
             ids.add(insertVersion(connection, y, 2, large, null));
         }
 
-        migrate(null);
+        migrate("7");
 
         try (Connection connection = connect(); Statement statement = connection.createStatement()) {
             assertThat(count(statement, "SELECT count(*) FROM diagram_contents WHERE diagram_id = '" + x + "'"))
@@ -83,6 +90,32 @@ class VersionContentsMigrationTest {
         }
     }
 
+    @Test
+    void v8GivesDiagramsWrittenBeforeB7TheHashTheirMigratedVersionsUse() throws SQLException {
+        migrate("6");
+        UUID x = UUID.randomUUID();
+        UUID y = UUID.randomUUID();
+        String large = largeJson();
+        try (Connection connection = connect()) {
+            insertDiagram(connection, x, A);
+            insertDiagram(connection, y, large);
+            insertVersion(connection, x, 1, A, null);
+        }
+
+        migrate(null);
+
+        try (Connection connection = connect(); Statement statement = connection.createStatement()) {
+            assertThat(count(statement, "SELECT count(*) FROM diagrams "
+                    + "WHERE content_hash = sha256(convert_to(data::text, 'UTF8'))")).isEqualTo(2);
+            // Nội dung hiện tại trùng phiên bản đã chuyển ở V7: cùng hash, snapshot sau đó không lưu thêm bản nào
+            assertThat(count(statement, "SELECT count(*) FROM diagrams d JOIN diagram_versions v "
+                    + "ON v.diagram_id = d.id AND v.content_hash = d.content_hash WHERE d.id = '" + x + "'"))
+                    .isEqualTo(1);
+            assertThat(count(statement, "SELECT count(*) FROM information_schema.columns WHERE table_name = "
+                    + "'diagrams' AND column_name = 'content_hash' AND is_nullable = 'NO'")).isEqualTo(1);
+        }
+    }
+
     private static void expectRow(ResultSet rows, UUID id, int number, String note, String data) throws SQLException {
         assertThat(rows.next()).isTrue();
         assertThat(rows.getObject("id")).isEqualTo(id);
@@ -106,6 +139,16 @@ class VersionContentsMigrationTest {
                 "INSERT INTO diagrams (id, title, diagram_type, owner_id) VALUES (?, 'old', 'ERD', ?)")) {
             insert.setObject(1, id);
             insert.setObject(2, SAMPLE_USER_ID);
+            insert.executeUpdate();
+        }
+    }
+
+    private static void insertDiagram(Connection connection, UUID id, String data) throws SQLException {
+        try (PreparedStatement insert = connection.prepareStatement("INSERT INTO diagrams "
+                + "(id, title, diagram_type, data, owner_id) VALUES (?, 'old', 'ERD', CAST(? AS jsonb), ?)")) {
+            insert.setObject(1, id);
+            insert.setString(2, data);
+            insert.setObject(3, SAMPLE_USER_ID);
             insert.executeUpdate();
         }
     }

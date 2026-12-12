@@ -34,13 +34,13 @@ public class DiagramVersionRepositoryAdapter implements DiagramVersionRepository
     private static final String SUMMARY_COLUMNS = "id, version_number, note, created_by, created_at";
 
     /**
-     * Một câu lệnh: lấy nội dung hiện tại của sơ đồ và hash của nó (app tính khi ghi; dữ liệu ghi trước B7 chưa có thì
-     * tính từ dạng text của jsonb), chép nội dung nếu sơ đồ chưa có, rồi thêm dòng phiên bản. Khóa ngoại từ phiên bản
-     * tới nội dung được kiểm tra ở cuối câu lệnh, khi nội dung đã có.
+     * Một câu lệnh: lấy nội dung hiện tại của sơ đồ và hash của nó (app tính khi ghi, V8 điền cho dữ liệu ghi trước
+     * B7, cột NOT NULL nên không bao giờ phải băm trong CSDL), chép nội dung nếu sơ đồ chưa có, rồi thêm dòng phiên
+     * bản. Khóa ngoại từ phiên bản tới nội dung được kiểm tra ở cuối câu lệnh, khi nội dung đã có.
      */
     private static final String SNAPSHOT = """
             WITH d AS (
-                SELECT id, data, COALESCE(content_hash, sha256(convert_to(data::text, 'UTF8'))) AS hash
+                SELECT id, data, content_hash AS hash
                 FROM diagrams
                 WHERE id = :diagramId
             ), content AS (

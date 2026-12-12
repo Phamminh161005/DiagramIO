@@ -51,7 +51,7 @@ Các ADR còn lại đọc khi làm tới phần liên quan (danh sách ở [m�
 | B4 | Nhiều instance sau Nginx, tắt êm, khởi động lại cuốn chiếu | `v2.4-b4`, sửa ở `v2.4.1` | 0006 | `20261128-050730-b4` | Một instance chết chỉ mất 1 request (QA-A1 đạt); trên một máy, thêm instance làm giảm sức chứa (QA-S1 không đạt, có giải thích) |
 | B5 | Giới hạn tần suất, bulkhead BCrypt, họ refresh token | `v2.5-b5` | 0007 | `20261201-131556-b5` | Bão đăng nhập không còn làm sụp hệ thống; mức +20% của QA-R1 chưa đạt |
 | B6 | Xuất PNG/SVG/PDF/JSON qua hàng đợi PostgreSQL và worker riêng | `v2.6-b6`, `v2.6.1` | 0008 | `20261205-132054-b6` | 30/30 job xong kể cả khi giết worker; mức +20% của QA-P4 chưa đạt (worker chung CPU với API) |
-| B7 | Lưu nội dung phiên bản một lần cho mỗi sơ đồ (khử trùng lặp theo SHA-256) | `v2.7-b7` | 0009 | [`20261207-201055-b7`](../bench/results/20261207-201055-b7/report.md) | WH giảm 15% dung lượng, QA-ST1 chưa đạt; W3 có p95 lưu phiên bản tăng 28%; V7 mất 46,9 giây |
+| B7 | Lưu nội dung phiên bản một lần cho mỗi sơ đồ (khử trùng lặp theo SHA-256) | `v2.7-b7` | 0009 | [`20261207-201055-b7`](../bench/results/20261207-201055-b7/report.md) | WH giảm 15% dung lượng, QA-ST1 chưa đạt; W3 có p95 lưu phiên bản tăng 28% do băm trong CSDL các sơ đồ ghi trước B7, đã sửa bằng migration V8 (ADR-0009 mục 7); V7 mất 46,9 giây |
 | B8 | Cộng tác thời gian thực theo thao tác | | | | Chưa làm, tùy chọn ([việc 6](#việc-6-b8-cộng-tác-theo-thao-tác-tùy-chọn)) |
 
 Những gì còn thiếu so với [checklist của kế hoạch](ke-hoach-pha-2.md#9-checklist):
@@ -59,7 +59,7 @@ Những gì còn thiếu so với [checklist của kế hoạch](ke-hoach-pha-2.
 - [x] Số đo Kaggle của B7 (ma trận `b7`). [Kết quả B7](pha-2/ket-qua.md#11-b7-lưu-phiên-bản-theo-nội-dung)
 - [x] `ArchitectureTest` mở rộng; `AGENTS.md` cập nhật quy tắc pha 2. Xem [quy tắc](../AGENTS.md#architecture) và [kiểm thử](../src/test/java/com/diagramio/ArchitectureTest.java).
 - [ ] Lượt đo cuối C0 so với C-final trong cùng một phiên Kaggle.
-- [ ] `docs/pha-2/kien-truc.md` (chưa có file), luồng mới trong `luong-nghiep-vu.md`, rà lại `openapi.yaml`, README mục Pha 2.
+- [ ] Tài liệu kết thúc: `docs/pha-2/kien-truc.md` và luồng 9-11 trong `luong-nghiep-vu.md` đã có (tới B7); còn rà lại `openapi.yaml`, README mục Pha 2, cập nhật hai file trên khi có B8.
 - [ ] Notebook Kaggle công khai, link trong README.
 - [ ] Tùy chọn: B8, `b6r`, `tune`.
 
@@ -103,7 +103,7 @@ Chi tiết cách chạy (từ IDE, nhiều instance sau Nginx, worker) ở [READ
 
 - Commit secret (`.env`, mật khẩu, token). `.env.example` chỉ chứa giá trị mẫu.
 - Commit `results.tgz` hay log thô của phiên đo. Chỉ commit các file tóm tắt theo [bench/README mục 5](../bench/README.md#5-lưu-kết-quả-vào-repo); `bench/results/.gitignore` đã loại log thô và `prom.csv`.
-- Sửa một migration đã có trên `main` (`V1` tới `V7`). Flyway kiểm checksum nên app sẽ không khởi động được. Thay đổi CSDL mới là `V8__<mo_ta>.sql`, `V9__...`.
+- Sửa một migration đã có trên `main` (`V1` tới `V8`). Flyway kiểm checksum nên app sẽ không khởi động được. Thay đổi CSDL mới là `V9__<mo_ta>.sql`, `V10__...`.
 - Đưa số đo trên máy dev vào báo cáo như kết luận. Pha 2 chỉ so sánh số Kaggle, và hai cấu hình chỉ so với nhau khi đo trong **cùng một phiên** ([ADR-0001](adr/0001-phuong-phap-do.md)). Số máy dev chỉ dùng để thử bộ đo, hoặc cho các đại lượng không phụ thuộc phần cứng (dung lượng, số câu SQL).
 
 **Các test giữ quy tắc, không được làm đỏ hay nới cho qua:**
@@ -166,7 +166,7 @@ Khi cần chạy lại, import [notebook benchmark](../bench/kaggle/diagramio-be
 
 **Chốt C-final trước khi viết ma trận.** Đề xuất:
 
-- `Cf`: tag mới nhất (`v2.7-b7`, hoặc tag của B8 nếu làm). Một instance sau Nginx, cache `two-level`, giới hạn tần suất và bulkhead như mặc định (bộ đo nâng giới hạn theo địa chỉ, vì mọi request của k6 đến từ một địa chỉ). Đây là cấu hình "mọi cải tiến" mà vẫn công bằng trên một máy.
+- `Cf`: tag mới nhất (`v2.7.1`: B7 cộng migration V8, hoặc tag của B8 nếu làm). Lượt đo này cũng là lần đo lại W3 sau V8 (ADR-0009 mục 7). Một instance sau Nginx, cache `two-level`, giới hạn tần suất và bulkhead như mặc định (bộ đo nâng giới hạn theo địa chỉ, vì mọi request của k6 đến từ một địa chỉ). Đây là cấu hình "mọi cải tiến" mà vẫn công bằng trên một máy.
 - `Cf3h`: như `Cf` nhưng 3 instance, mỗi instance heap 2 GB. Chỉ dùng cho W7 và W7r (tính sẵn sàng), **không** dùng để so sức chứa: phiên `b4` cho thấy 3 instance trên một máy 4 vCPU có sức chứa thấp hơn 1 instance (ADR-0006). Trong báo cáo phải nói rõ vì sao C-final của phần sức chứa là một instance.
 - Giữ cùng tổng số kết nối CSDL cho mọi cấu hình (`POOL_TOTAL`, mặc định 12). C0 mặc định 10 kết nối; đặt 12 cho cả C0 để bớt một khác biệt (phiên `b3`: chỉ 0,7-1,0 kết nối đang dùng ở 400 req/s, nên con số này hầu như không ảnh hưởng kết quả).
 
@@ -182,7 +182,7 @@ Bàn với nhóm và ghi quyết định vào ket-qua trước khi chạy: đổ
        # tầng); Cf3h (3 instance, heap riêng 2 GB) chỉ cho W7, W7r: trên một máy, thêm instance làm giảm sức chứa
        # (ADR-0006). CSDL mẫu của Cf chạy migration V2-V7 một lần (MIGRATE_TEMPLATES)
        CONFIGS=(C0 Cf Cf3h)
-       DEFAULT_REF=([C0]=v2.0-m0 [Cf]=v2.7-b7 [Cf3h]=v2.7-b7)
+       DEFAULT_REF=([C0]=v2.0-m0 [Cf]=v2.7.1 [Cf3h]=v2.7.1)
        DEFAULT_ARGS=([C0]="--spring.datasource.hikari.maximum-pool-size=$POOL_TOTAL"
                      [Cf]="--diagramio.cache.mode=two-level" [Cf3h]="--diagramio.cache.mode=two-level")
        DEFAULT_INSTANCES=([Cf]=1 [Cf3h]=3)
@@ -282,7 +282,7 @@ Kế hoạch viết trước B1-B7, nên phải chỉnh cho kiến trúc hiện 
    - `DiagramOperation` (sealed interface: `NodeAdd`, `NodeUpdate`, `NodeRemove`, `EdgeAdd`, `EdgeUpdate`, `EdgeRemove`) và một lớp áp thao tác lên nội dung, trả nội dung mới cùng danh sách `applied` và `rejected`.
    - Quy tắc: thao tác lên phần tử không còn thì chỉ thao tác đó bị từ chối (không 409 cả lô); xóa node thì xóa luôn các edge nối vào; `edge.add` tới node không có thì từ chối; `node.add` trùng id thì từ chối.
    - Unit test: hai thao tác trên hai phần tử khác nhau cho cùng kết quả theo mọi thứ tự; xóa node kéo theo edge; lô có thao tác hỏng vẫn áp các thao tác còn lại.
-3. **Migration `V8__diagram_ops.sql`:** bảng `diagram_ops (diagram_id UUID REFERENCES diagrams(id) ON DELETE CASCADE, version INT, ops JSONB, actor_id UUID NULL, share_id UUID NULL, created_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (diagram_id, version))`. Giữ N bản gần nhất mỗi sơ đồ (ví dụ 500): xóa bản cũ hơn trong cùng transaction khi ghi, không cần job dọn. Ghi một dòng đánh dấu "thay toàn bộ" (`ops` rỗng, kiểu `replace`) cho mỗi lần PUT hay khôi phục, để client đọc `ops?since=` biết phải tải lại cả sơ đồ.
+3. **Migration `V9__diagram_ops.sql`:** bảng `diagram_ops (diagram_id UUID REFERENCES diagrams(id) ON DELETE CASCADE, version INT, ops JSONB, actor_id UUID NULL, share_id UUID NULL, created_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (diagram_id, version))`. Giữ N bản gần nhất mỗi sơ đồ (ví dụ 500): xóa bản cũ hơn trong cùng transaction khi ghi, không cần job dọn. Ghi một dòng đánh dấu "thay toàn bộ" (`ops` rỗng, kiểu `replace`) cho mỗi lần PUT hay khôi phục, để client đọc `ops?since=` biết phải tải lại cả sơ đồ.
 4. **Service `applyOperations(diagramId, caller, baseVersion, ops)`** trong `DiagramService`, chạy trong `TransactionRunner`:
    1. `DiagramAccess.requireLocked(diagramId, caller, EDIT)` (khóa dòng, các PATCH cùng sơ đồ xếp hàng);
    2. đọc `data` hiện tại (một câu SELECT; cần nội dung để áp thao tác);
@@ -318,7 +318,7 @@ Kế hoạch viết trước B1-B7, nên phải chỉnh cho kiến trúc hiện 
     - `ArchitectureTest`: xem việc 2.
 11. **Đo (W4, ma trận `b8`):**
     - Script k6 mới `bench/k6/collab.js`: 20 VU cùng mở một sơ đồ, mỗi VU sửa một phần tử khác nhau mỗi giây. Mỗi VU giữ một kết nối WebSocket (module WebSocket của k6; tên module tùy phiên bản k6 mà `setup.sh` cài, xem tài liệu k6; khung STOMP tự viết vì k6 không có sẵn) và đo độ trễ lan truyền: thời điểm gửi ghi trong thao tác, so với lúc VU khác nhận sự kiện (cùng máy nên cùng đồng hồ).
-    - So C7 (PUT toàn bộ, `v2.7-b7`) với C8 (PATCH và WebSocket): tỉ lệ 409, số lần sửa thành công mỗi giây, byte mỗi lần sửa, p95 xử lý, p95 lan truyền; C8 với 1 và 3 instance.
+    - So C7 (PUT toàn bộ, `v2.7.1`) với C8 (PATCH và WebSocket): tỉ lệ 409, số lần sửa thành công mỗi giây, byte mỗi lần sửa, p95 xử lý, p95 lan truyền; C8 với 1 và 3 instance.
     - Thêm phần W4 vào `report.py` (theo mẫu phần WH, W6) và ma trận `b8` vào `run_matrix.sh`. Chạy thử trong container trước khi lên Kaggle.
 12. **Tài liệu:** ADR-0010 (kèm số đo); ket-qua mục B8; luồng "Cộng tác" trong `luong-nghiep-vu.md`; README; `AGENTS.md` (quy tắc mới: sự kiện sau commit, quyền khi CONNECT, SUBSCRIBE, đóng phiên khi thu hồi); tag `v2.8-b8`.
 
@@ -349,7 +349,7 @@ Mỗi việc dưới đây độc lập; chỉ làm khi các việc bắt buộc
 - [ ] `./mvnw verify` xanh ở máy; CI xanh trên PR và trên `main` sau khi merge.
 - [ ] Không đổi tầng sai: `ArchitectureTest` xanh, không thêm import Spring, JPA hay thư viện mới vào `domain`.
 - [ ] Đổi số câu SQL thì sửa `SqlPerRequestE2eTest` và giải thích trong PR.
-- [ ] Thay đổi CSDL là migration mới (`V8`, `V9`, ...), không sửa migration cũ; `ddl-auto: validate` vẫn qua.
+- [ ] Thay đổi CSDL là migration mới (`V9`, `V10`, ...), không sửa migration cũ; `ddl-auto: validate` vẫn qua.
 - [ ] Endpoint đổi thì `docs/openapi.yaml` đã xuất lại.
 - [ ] Test có cả đường thành công và đường bị từ chối cho chủ, link `EDIT`, link `VIEW`, người khác, khách.
 - [ ] Quyết định kiến trúc mới có ADR; tối ưu có số đo trước và sau.

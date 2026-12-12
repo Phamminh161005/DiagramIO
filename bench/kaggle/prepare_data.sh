@@ -49,8 +49,22 @@ rm -rf "$logdir"
 log "Nạp dữ liệu vào $DB_TEMPLATE"
 started=$(date +%s)
 # Từ B7 (V7, ADR-0009) data của phiên bản nằm ở diagram_contents, mỗi nội dung khác nhau của một sơ đồ một dòng: nạp
-# phiên bản vào một bảng tạm rồi chuyển sang như migration V7 (hash dạng text của jsonb). Sơ đồ để content_hash NULL
-# như dữ liệu ghi trước B7.
+# phiên bản vào một bảng tạm rồi chuyển sang như migration V7 (hash dạng text của jsonb). Sơ đồ có hash như sau V8
+# (cùng cách tính), kể cả khi schema chỉ tới V7 và cột còn cho NULL: để snapshot ở mọi cấu hình B7 trở đi không phải băm
+# trong CSDL, như một CSDL thật đã nâng cấp (phiên b7 đo cấu hình V7 trên dữ liệu chưa có hash, ADR-0009).
+if [ "$(pg_bench -d "$DB_TEMPLATE" -At -c "SELECT count(*) FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'diagrams' AND column_name = 'content_hash'")" = 1 ]; then
+  diagrams_sql="CREATE UNLOGGED TABLE bench_diagrams (id uuid, title text, diagram_type text, data jsonb, version int,
+    is_public boolean, owner_id uuid, updated_by uuid, created_at timestamptz, updated_at timestamptz);
+\\copy bench_diagrams FROM '$DATASET_DIR/csv/diagrams.tsv'
+INSERT INTO diagrams (id, title, diagram_type, data, content_hash, version, is_public, owner_id, updated_by, created_at,
+    updated_at)
+SELECT id, title, diagram_type, data, sha256(convert_to(data::text, 'UTF8')), version, is_public, owner_id, updated_by,
+    created_at, updated_at FROM bench_diagrams;
+DROP TABLE bench_diagrams;"
+else
+  diagrams_sql="\\copy diagrams (id, title, diagram_type, data, version, is_public, owner_id, updated_by, created_at, updated_at) FROM '$DATASET_DIR/csv/diagrams.tsv'"
+fi
 if [ "$(pg_bench -d "$DB_TEMPLATE" -At -c "SELECT to_regclass('public.diagram_contents') IS NOT NULL")" = t ]; then
   versions_sql="CREATE UNLOGGED TABLE bench_versions (id uuid, diagram_id uuid, version_number int, data jsonb,
     note varchar(255), created_by uuid, created_at timestamptz);
@@ -66,7 +80,7 @@ else
 fi
 pg_bench -d "$DB_TEMPLATE" << EOF
 \\copy users (id, username, email, password_hash, created_at, updated_at) FROM '$DATASET_DIR/csv/users.tsv'
-\\copy diagrams (id, title, diagram_type, data, version, is_public, owner_id, updated_by, created_at, updated_at) FROM '$DATASET_DIR/csv/diagrams.tsv'
+$diagrams_sql
 $versions_sql
 \\copy diagram_shares (id, diagram_id, share_token, role, created_at) FROM '$DATASET_DIR/csv/diagram_shares.tsv'
 EOF

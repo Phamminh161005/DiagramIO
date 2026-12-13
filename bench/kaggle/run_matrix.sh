@@ -2,7 +2,7 @@
 # Chạy một ma trận đo trọn vẹn trong một phiên: ghi cấu hình máy, build jar từng cấu hình, tạo CSDL mẫu,
 # chạy mọi phép đo (lặp REPS lần, xen kẽ các cấu hình trong mỗi vòng), cuối cùng tổng hợp báo cáo.
 #
-#   bash bench/kaggle/run_matrix.sh [b12|b3|b4|b4r|b5|b6|b6r|b7|b8|tune|m0|quick]
+#   bash bench/kaggle/run_matrix.sh [b12|b3|b4|b4r|b5|b6|b6r|b7|b8|final|tune|m0|quick]
 #
 # b12    C0 (v2.0-m0), C1 (B1, tag v2.1-b1), C2 (B2, cache Caffeine), C3 (B2, Caffeine + Redis): W1, W2, W3 và
 #        EXPLAIN của C0, C1; mỗi phép đo 3 lần, khoảng 6,5-7 giờ trên Kaggle (REPS=2: 4,7 giờ ở phiên 20261126)
@@ -42,6 +42,9 @@
 #        (COLLAB_MODE=put); C8: PATCH một thao tác, thay đổi của người khác tới qua WebSocket STOMP; C8x3: như C8 qua
 #        3 instance sau Nginx, sự kiện đi qua Redis pub/sub giữa các instance. Thêm W2 400 req/s ở C7, C8 (hạ tầng
 #        cộng tác không làm chậm kịch bản chính). Mỗi phép đo 2 lần, khoảng 2 giờ
+# final  lượt tổng kết C0 so với C-final (v2.8.1): W1-W3 trên C0 và Cf (một instance), W7, W7r và W4 trên Cf3h
+#        (ba instance, heap 2 GB mỗi instance). W4 kiểm tra thứ tự sự kiện đã sửa; W7r kiểm tra khởi động cuốn chiếu
+#        sau khi JVM ấm. Giữ 12 kết nối CSDL tổng thể. Mỗi phép đo 2 lần, khoảng 4-5 giờ
 # tune   tinh chỉnh runtime của B1, mỗi lần một biến: pool Hikari 10 (mặc định) / 20, virtual threads; W2
 #
 # Warm-up 180 giây từ b3 trở đi: phiên b12 (60 giây) cho thấy JIT còn chạy suốt phút đầu của pha đo (CPU app ở
@@ -217,6 +220,27 @@ case "$matrix" in
     )
     PROFILE_PLAN=()
     ;;
+  final)
+    CONFIGS=(C0 Cf Cf3h)
+    DEFAULT_REF=([C0]=v2.0-m0 [Cf]=v2.8.1 [Cf3h]=v2.8.1)
+    DEFAULT_ARGS=([C0]="--spring.datasource.hikari.maximum-pool-size=$POOL_TOTAL"
+                  [Cf]="--diagramio.cache.mode=two-level" [Cf3h]="--diagramio.cache.mode=two-level")
+    DEFAULT_INSTANCES=([Cf]=1 [Cf3h]=3)
+    DEFAULT_HEAP=([Cf3h]=2g)
+    : "${REPS:=2}" "${SCALE:=1.0}" "${WARMUP:=180}" "${MEASURE:=180}" "${MIGRATE_TEMPLATES:=1}"
+    PLAN=(
+      "w1 closed 50 ONLY=C0,Cf"
+      "w2 fixed 400 WARMUP_RAMP=90 ONLY=C0,Cf"
+      "w2 capacity auto RATE_START=100 RATE_STEP=100 RATE_MAX=3000 MAX_VUS=1000 ONLY=C0,Cf"
+      "w3 fixed 20 MAX_VUS=200 WARMUP_RAMP=90 ONLY=C0,Cf"
+      "w3 capacity auto RATE_START=10 RATE_STEP=20 RATE_MAX=600 MAX_VUS=300 ONLY=C0,Cf"
+      "w7 fixed 400 WARMUP_RAMP=90 ONLY=Cf3h"
+      "w7r fixed 400 WARMUP_RAMP=90 MEASURE=420 ROLL_SETTLE=60 ONLY=Cf3h"
+      "w4 closed 20 COLLAB_MODE=patch ONLY=Cf3h"
+      "w4 closed 50 COLLAB_MODE=patch ONLY=Cf3h"
+    )
+    PROFILE_PLAN=("w2 fixed 400" "w3 fixed 20 MAX_VUS=200")
+    ;;
   tune)
     CONFIGS=(C1 C1pool20 C1vt)
     DEFAULT_REF=([C1]=v2.1-b1 [C1pool20]=v2.1-b1 [C1vt]=v2.1-b1)
@@ -283,7 +307,7 @@ case "$matrix" in
     PROFILE_PLAN=("w2 fixed 50 MAX_VUS=100 PRE_VUS=20")
     ;;
   *)
-    die "ma trận không có: $matrix (b12 | b3 | b4 | b4r | b5 | b6 | b6r | b7 | b8 | tune | m0 | quick)"
+    die "ma trận không có: $matrix (b12 | b3 | b4 | b4r | b5 | b6 | b6r | b7 | b8 | final | tune | m0 | quick)"
     ;;
 esac
 export WARMUP MEASURE

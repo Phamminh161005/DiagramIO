@@ -17,7 +17,7 @@ bench/
 │   ├── app-bench.yml          cấu hình thêm cho app khi đo (B5: địa chỉ client giả lập, giới hạn theo địa chỉ cao;
 │   │                          B6: giới hạn số job xuất đang chờ cao)
 │   ├── explain.sh             EXPLAIN (ANALYZE, BUFFERS) các truy vấn danh sách, tìm kiếm, link, lịch sử
-│   └── run_matrix.sh          chạy cả một ma trận đo (b12, b3, b4, b4r, b5, b6, b6r, b7, b8, tune, m0, quick) rồi tổng hợp
+│   └── run_matrix.sh          chạy cả một ma trận đo (b12, b3, b4, b4r, b5, b6, b6r, b7, b8, final, tune, m0, quick) rồi tổng hợp
 │                              báo cáo
 ├── seed/gen.py                sinh dữ liệu xác định theo seed (CSV cho COPY, fixture cho k6)
 ├── k6/                        kịch bản tải: w1.js (chuỗi của pha 1), w2.js (hỗn hợp đọc/ghi; W3 = W2 sơ đồ lớn;
@@ -51,6 +51,7 @@ Số câu SQL mỗi request không phụ thuộc phần cứng nên được đo
    - `b6r`: đo lại B6 với worker hạ ưu tiên bằng SCHED_IDLE thay vì `nice 10` (phiên `b6`: p95 của API trong đợt xuất vẫn tăng 64% với 1 worker): C6 (1 worker `nice 10`, mốc trong cùng phiên), C6i (1 worker SCHED_IDLE), C6w2i (2 worker SCHED_IDLE); W6 như `b6`; khoảng 1 giờ với `REPS=2`;
    - `b7`: lưu phiên bản theo nội dung (B7): C6 (`v2.6.1`, mỗi phiên bản một bản sao `data`) so với C7 (khử trùng lặp theo hash, nén pglz như trước) và C7z (như C7, CSDL nén giá trị mới bằng LZ4); WH (1.000 sơ đồ × 50 vòng sửa 2% rồi lưu, khôi phục sau mỗi 5 vòng: dung lượng của QA-ST1) và W3 20 req/s ở cả ba, W2 400 req/s ở C6, C7; CSDL mẫu của C7, C7z chạy migration V7 một lần (`template-C7.txt`); khoảng 2,5 giờ với `REPS=2`;
    - `b8`: cộng tác theo thao tác (B8): W4 với 20 và 50 người cùng sửa một sơ đồ cỡ M; C7 (`v2.7.1`, cách trước B8: đọc rồi PUT cả sơ đồ, 409 thì thử lại) so với C8 (PATCH một thao tác, thay đổi của người khác qua WebSocket STOMP) và C8x3 (như C8 qua 3 instance sau Nginx, sự kiện đi qua Redis pub/sub); W2 400 req/s ở C7, C8; CSDL mẫu của C8 chạy migration V9 (`diagram_ops`) một lần; khoảng 2 giờ với `REPS=2`;
+   - `final`: lượt tổng kết C0 (`v2.0-m0`) so với Cf (`v2.8.1`, một instance sau Nginx, cache hai tầng), đồng thời đo Cf3h (`v2.8.1`, 3 instance heap 2 GB mỗi instance) cho W7, W7r và W4. W1–W3 chạy trên C0 và Cf; W4 kiểm tra thứ tự sự kiện sau bản sửa ở `v2.8.1`; W7r kiểm tra khởi động cuốn chiếu sau khi JVM đã ấm. C0 và Cf dùng cùng 12 kết nối CSDL tổng thể; CSDL mẫu của Cf chạy migration V2–V9 một lần. Mỗi phép đo 2 lần, dự kiến 4–5 giờ;
    - `tune`: tinh chỉnh runtime của B1 (pool Hikari 20, virtual threads), khoảng 1,5 giờ;
    - `m0`: chỉ C0, khoảng 3,5 giờ.
 5. Khi xong, tải `results.tgz` trong tab **Output**, giải nén vào `bench/results/` của repo, rồi commit các file tóm tắt (mục 5).

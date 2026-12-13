@@ -1,10 +1,15 @@
 # Kiến trúc DiagramIO pha 2
 
-DiagramIO cung cấp REST API để quản lý tài khoản, sơ đồ UML và ERD, link chia sẻ, lịch sử phiên bản và file xuất. Tài liệu mô tả kiến trúc đã triển khai đến B7. Xem [kết quả pha 2](ket-qua.md) để đối chiếu số đo và [kế hoạch pha 2](../ke-hoach-pha-2.md) để xem các hạng mục còn lại.
+DiagramIO cung cấp REST API để quản lý tài khoản, sơ đồ UML và ERD, link chia sẻ, lịch sử phiên bản và file xuất. Tài liệu mô tả kiến trúc đã triển khai đến B8. Xem [kết quả pha 2](ket-qua.md) để đối chiếu số đo và [kế hoạch pha 2](../ke-hoach-pha-2.md) để xem các hạng mục còn lại.
 
 ## 1. Ngữ cảnh hệ thống (C4 Context)
 
-Ở pha 1, người dùng thao tác với sơ đồ, phiên bản và link chia sẻ qua một REST API. Pha 2 giữ các luồng này và bổ sung yêu cầu xuất file qua hàng đợi. Từ góc nhìn client, API tiếp nhận yêu cầu, trả mã job và phục vụ trạng thái hoặc file qua HTTP. [Hiện trạng pha 1](danh-gia-hien-trang.md) · [ADR-0008](../adr/0008-xuat-so-do-bat-dong-bo.md)
+Ở pha 1, người dùng thao tác với sơ đồ, phiên bản và link chia sẻ qua một REST API. Pha 2 giữ các luồng này và bổ sung hai việc:
+
+- **Xuất file qua hàng đợi.** API tiếp nhận yêu cầu, trả mã job và phục vụ trạng thái hoặc file qua HTTP.
+- **Cộng tác theo thao tác (B8).** Người sửa gửi từng thao tác qua HTTP PATCH. Người đang mở sơ đồ nhận thay đổi của nhau qua WebSocket STOMP.
+
+[Hiện trạng pha 1](danh-gia-hien-trang.md) · [ADR-0008](../adr/0008-xuat-so-do-bat-dong-bo.md) · [ADR-0010](../adr/0010-cong-tac-theo-thao-tac.md)
 
 ```mermaid
 flowchart LR
@@ -14,17 +19,25 @@ flowchart LR
         S1["DiagramIO<br/>Tài khoản, sơ đồ, chia sẻ và phiên bản"]
         U1 -->|REST API| S1
     end
-    subgraph After["Pha 2 đến B7"]
+    subgraph After["Pha 2 đến B8"]
         direction LR
         U2["Người dùng hoặc ứng dụng gọi REST API"]
-        S2["DiagramIO<br/>Quản lý sơ đồ và xuất PNG, SVG, PDF, JSON"]
-        U2 -->|REST API và theo dõi job xuất file| S2
+        S2["DiagramIO<br/>Quản lý sơ đồ, cộng tác và xuất PNG, SVG, PDF, JSON"]
+        U2 -->|REST API, PATCH thao tác và theo dõi job xuất file| S2
+        S2 -->|WebSocket STOMP: thay đổi của người khác| U2
     end
 ```
 
 ## 2. Các tiến trình và kho dữ liệu (C4 Container)
 
-Pha 1 có một tiến trình Spring Boot gọi PostgreSQL. Trong cấu hình nhiều instance của pha 2, Nginx phân phối lưu lượng API, Redis chia sẻ cache và bộ đếm giới hạn tần suất, còn worker xử lý việc xuất file từ PostgreSQL. PostgreSQL giữ dữ liệu gốc, gồm phiên bản sơ đồ và cả hàng đợi xuất. [ADR-0003](../adr/0003-cache-hai-tang-etag.md) · [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md) · [ADR-0008](../adr/0008-xuat-so-do-bat-dong-bo.md)
+Pha 1 có một tiến trình Spring Boot gọi PostgreSQL. Trong cấu hình nhiều instance của pha 2:
+
+- Nginx phân phối lưu lượng API, kể cả kết nối WebSocket.
+- Redis chia sẻ cache, bộ đếm giới hạn tần suất và sự kiện cộng tác giữa các instance.
+- Worker xử lý việc xuất file từ PostgreSQL.
+- PostgreSQL giữ dữ liệu gốc: phiên bản sơ đồ, nhật ký thao tác và hàng đợi xuất.
+
+[ADR-0003](../adr/0003-cache-hai-tang-etag.md) · [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md) · [ADR-0008](../adr/0008-xuat-so-do-bat-dong-bo.md) · [ADR-0010](../adr/0010-cong-tac-theo-thao-tac.md)
 
 ```mermaid
 flowchart LR
@@ -35,10 +48,10 @@ flowchart LR
     end
     subgraph Phase2["Pha 2 – cấu hình nhiều instance"]
         direction LR
-        C2["Client"] --> N["Nginx / APP_PORT"]
-        N --> A2["N instance REST API<br/>Caffeine L1 riêng mỗi instance"]
-        A2 --> P2[("PostgreSQL<br/>Sơ đồ, phiên bản, tài khoản, link và export_jobs")]
-        A2 <-->|"L2, pub/sub, token chia sẻ và rate limit"| R[("Redis dùng chung")]
+        C2["Client"] -->|"HTTP và WebSocket"| N["Nginx / APP_PORT"]
+        N --> A2["N instance REST API<br/>Caffeine L1 và broker STOMP riêng mỗi instance"]
+        A2 --> P2[("PostgreSQL<br/>Sơ đồ, phiên bản, tài khoản, link,<br/>diagram_ops và export_jobs")]
+        A2 <-->|"L2, pub/sub của cache và sự kiện cộng tác,<br/>token chia sẻ và rate limit"| R[("Redis dùng chung")]
         W["Worker xuất sơ đồ<br/>Cùng JAR, profile worker"] -->|"Claim job và lưu kết quả"| P2
         P2 -->|"LISTEN/NOTIFY đánh thức worker"| W
         A2 -.-> M["Actuator health và prometheus<br/>127.0.0.1:9090 trên từng instance"]
@@ -91,6 +104,14 @@ flowchart TB
 | `RateLimiter` | `MeteredRateLimiter` bọc `LocalRateLimiter` hoặc `RedisRateLimiter` | Đếm lượt theo địa chỉ hoặc email. Khi Redis lỗi, chuyển sang bộ đếm trong JVM |
 | `PasswordHasher` | `BoundedPasswordHasher` bọc `BCryptPasswordHasher` | Giới hạn số phép BCrypt chạy đồng thời trong mỗi JVM |
 | `ExportJobRepository`, `DiagramRenderer` | `JdbcExportJobRepository`, `FormatRenderer` | Hàng đợi PostgreSQL và render SVG, PNG, PDF, JSON |
+| `DiagramOperationLog` | `DiagramOperationLogAdapter` | Nhật ký thao tác `diagram_ops` (B8): ghi lô cùng transaction với sơ đồ, đọc các lô sau một version |
+| `DiagramEventPublisher` | `DiagramEventBus`, với `RedisDiagramEventChannel` khi có Redis | Sự kiện sau commit (thao tác, nội dung bị thay, xóa, quyền đổi) tới các phiên WebSocket của mọi instance |
+
+Phía WebSocket nằm ngoài domain:
+
+- `WebSocketConfig` (`config`) dựng broker STOMP trong bộ nhớ.
+- `StompAccessInterceptor` và `LiveSessions` (`infrastructure.security`) xác thực khung CONNECT, kiểm tra quyền khi SUBSCRIBE và kiểm tra lại quyền của các phiên đang mở.
+- `DiagramEventBroadcaster` (`api`) chuyển sự kiện thành tin trên `/topic/diagrams/{id}`.
 
 ## 4. Các luồng chính
 
@@ -174,10 +195,31 @@ sequenceDiagram
     end
 ```
 
+### Cộng tác theo thao tác
+
+PATCH khóa dòng sơ đồ, áp lô thao tác lên bản mới nhất, ghi nội dung và lô vào nhật ký trong một transaction. Sau commit, sự kiện được giao cho các phiên của instance đó và gửi qua Redis tới các instance khác; client hụt sự kiện thì bắt kịp từ nhật ký. [Luồng cộng tác](../luong-nghiep-vu.md#12-cộng-tác-theo-thao-tác) · [ADR-0010](../adr/0010-cong-tac-theo-thao-tac.md)
+
+```mermaid
+sequenceDiagram
+    participant A as CollaborationService
+    participant DB as PostgreSQL
+    participant Bus as DiagramEventBus
+    participant R as Redis
+    participant WS as Phiên STOMP
+    A->>DB: BEGIN; khóa dòng, kiểm tra EDIT
+    A->>DB: đọc nội dung, áp lô (DiagramEditor)
+    A->>DB: UPDATE diagrams (version + 1, content_hash)
+    A->>DB: xóa lô quá cũ và thêm lô mới vào diagram_ops; COMMIT
+    A->>Bus: publish sau commit
+    Bus->>WS: giao cho phiên của instance này (một luồng, theo thứ tự)
+    Bus->>R: gửi cho instance khác
+    R-->>WS: instance khác giao cho phiên của nó
+```
+
 ### Xuất file và vận hành nhiều instance
 
 - **Xuất file.** API chép nội dung vào job ngay trong PostgreSQL. Worker claim một lần bằng khóa có thời hạn, vẽ ngoài transaction và chỉ lưu kết quả nếu vẫn giữ lần thử đó. `LISTEN/NOTIFY` giúp lấy việc sớm, vòng poll vẫn chạy khi bỏ lỡ thông báo. [Sơ đồ xuất file](../luong-nghiep-vu.md#8-xuất-sơ-đồ-qua-hàng-đợi) · [ADR-0008](../adr/0008-xuat-so-do-bat-dong-bo.md)
-- **Khởi động lại cuốn chiếu.** Script đưa từng instance ra khỏi Nginx và đợi worker Nginx cũ thoát trước khi restart. Khi nhận SIGTERM, API từ chối lưu lượng mới, đóng cổng lắng nghe, rồi phục vụ nốt request đang chạy trước khi dừng các bean phục vụ request. [Script restart](../../deploy/rolling-restart.sh) · [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md)
+- **Khởi động lại cuốn chiếu.** Script đưa từng instance ra khỏi Nginx và đợi worker Nginx cũ thoát trước khi restart. Khi nhận SIGTERM, API từ chối lưu lượng mới, đóng cổng lắng nghe, rồi phục vụ nốt request đang chạy. Sau đó broker STOMP đóng các phiên WebSocket với mã 1001, rồi mới dừng các bean phục vụ request. Nginx đóng nốt kết nối của worker cũ sau 10 giây (`worker_shutdown_timeout`), nên phiên WebSocket đang mở không làm lần reload bị treo. [Script restart](../../deploy/rolling-restart.sh) · [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md)
 
 ```mermaid
 sequenceDiagram
@@ -189,6 +231,7 @@ sequenceDiagram
     S->>A: docker restart gửi SIGTERM
     A->>A: readiness chuyển sang từ chối lưu lượng
     A->>A: đóng cổng lắng nghe và phục vụ nốt request
+    A->>A: đóng phiên WebSocket (1001), client nối lại instance khác
     A->>A: dừng các bean còn lại rồi khởi động lại
     S->>A: chờ Docker healthcheck báo ready
     S->>N: đưa instance trở lại và reload

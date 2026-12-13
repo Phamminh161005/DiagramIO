@@ -660,7 +660,9 @@ Báo cáo kết quả trình bày mọi bài toán theo cùng một khung: kịc
 
 **Could**
 - [x] B8: thao tác trên từng phần tử qua `PATCH .../content` (server sắp thứ tự trong một transaction có khóa dòng), nhật ký `diagram_ops` (migration V9) và 410 khi không bắt kịp được, sự kiện sau commit qua WebSocket STOMP và Redis pub/sub, quyền của phiên được kiểm lại khi đổi hay thu hồi link, test hội tụ, W4 và ma trận `b8` ([ADR-0010](adr/0010-cong-tac-theo-thao-tac.md), tag `v2.8-b8`)
-  - [ ] Số đo trên Kaggle (ma trận `b8`, [kết quả](pha-2/ket-qua.md#12-b8-cộng-tác-theo-thao-tác) mục 12). Máy dev, 20 người sửa: 409 của cách cũ 39,4% → 0%, lan truyền p95 1.032 → 37 ms
+  - [x] Số đo trên Kaggle (phiên `b8`, [kết quả](pha-2/ket-qua.md#124-phiên-kaggle-b8) mục 12.4): 20 người sửa, 409 của cách cũ 88,3% → 0%, lan truyền p95 2.685 → 62-68 ms ở 1 và 3 instance (QA-C1 đạt); 50 người sửa một sơ đồ 50 KB vượt trần khóa dòng (khoảng 50 lần sửa mỗi giây), lan truyền p95 538-579 ms
+  - [x] Sửa chỗ phiên `b8` tìm ra: với 3 instance, khoảng 0,01% sự kiện tới phiên sai thứ tự; mỗi instance giờ giao sự kiện của một sơ đồ theo thứ tự version (tag `v2.8.1`, [kết quả](pha-2/ket-qua.md) mục 12.5)
+  - [ ] Tùy chọn: danh tính khách và presence (mục 4 của B8); gộp các lần sửa cùng một sơ đồ (mục 5)
 
 **Kết thúc**
 - [ ] Lượt đo cuối C0 so với C-final trong cùng một phiên Kaggle

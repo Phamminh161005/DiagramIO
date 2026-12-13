@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 đã đo (phiên `b4`, mục 8), chỗ sửa Nginx đã kiểm lại ở phiên `b5`. B5 đã đo (phiên `b5`, mục 9). B6 đã đo (phiên `b6`, mục 10). B7 đã đo dung lượng, độ trễ và thời gian migration (phiên `b7`, mục 11). B8 đã triển khai và chạy thử trên máy dev, chờ phiên `b8` (mục 12). |
-| Phiên đo | [`20261126-144513-b12`](../../bench/results/20261126-144513-b12/report.md), Kaggle CPU, 26-27/11/2026; [`20261127-152353-b3`](../../bench/results/20261127-152353-b3/report.md), Kaggle CPU, 27/11/2026; [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md), Kaggle CPU, 28/11/2026; [`20261201-131556-b5`](../../bench/results/20261201-131556-b5/report.md), Kaggle CPU, 01/12/2026; [`20261205-132054-b6`](../../bench/results/20261205-132054-b6/report.md), Kaggle CPU, 05/12/2026; [`20261207-201055-b7`](../../bench/results/20261207-201055-b7/report.md), Kaggle CPU, 08/12/2026 (giờ Việt Nam) |
+| Trạng thái | B1, B2 đã đo (phiên `b12`, mục 1-6). B3 và lần đo lại C2, C3 sau bản sửa ở mục 6 đã đo (phiên `b3`, mục 7). B4 đã đo (phiên `b4`, mục 8), chỗ sửa Nginx đã kiểm lại ở phiên `b5`. B5 đã đo (phiên `b5`, mục 9). B6 đã đo (phiên `b6`, mục 10). B7 đã đo dung lượng, độ trễ và thời gian migration (phiên `b7`, mục 11). B8 đã đo (phiên `b8`, mục 12); bản sửa thứ tự sự kiện mà phiên này tìm ra là `v2.8.1` (mục 12.5). |
+| Phiên đo | [`20261126-144513-b12`](../../bench/results/20261126-144513-b12/report.md), Kaggle CPU, 26-27/11/2026; [`20261127-152353-b3`](../../bench/results/20261127-152353-b3/report.md), Kaggle CPU, 27/11/2026; [`20261128-050730-b4`](../../bench/results/20261128-050730-b4/report.md), Kaggle CPU, 28/11/2026; [`20261201-131556-b5`](../../bench/results/20261201-131556-b5/report.md), Kaggle CPU, 01/12/2026; [`20261205-132054-b6`](../../bench/results/20261205-132054-b6/report.md), Kaggle CPU, 05/12/2026; [`20261207-201055-b7`](../../bench/results/20261207-201055-b7/report.md), Kaggle CPU, 08/12/2026; [`20261213-044756-b8`](../../bench/results/20261213-044756-b8/report.md), Kaggle CPU, 13/12/2026 (giờ Việt Nam) |
 | Phương pháp | [ADR-0001](../adr/0001-phuong-phap-do.md); cách chạy lại: [bench/README.md](../../bench/README.md) |
 | Quyết định liên quan | [ADR-0002](../adr/0002-toi-uu-truy-cap-du-lieu.md) (B1), [ADR-0003](../adr/0003-cache-hai-tang-etag.md) (B2), [ADR-0004](../adr/0004-cache-token-chia-se.md) (B3), [ADR-0006](../adr/0006-mo-rong-ngang-san-sang.md) (B4), [ADR-0007](../adr/0007-bao-ve-dang-nhap.md) (B5), [ADR-0008](../adr/0008-xuat-so-do-bat-dong-bo.md) (B6), [ADR-0009](../adr/0009-luu-phien-ban-theo-noi-dung.md) (B7), [ADR-0010](../adr/0010-cong-tac-theo-thao-tac.md) (B8) |
 | Mốc so sánh | [Đánh giá hiện trạng](danh-gia-hien-trang.md) (C0, phiên M0) |
@@ -26,11 +26,11 @@
 - **B5 (bảo vệ phần đăng nhập): hết sụp đổ, nhưng chưa đạt mức "tăng không quá 20%"** (mục 9). Một cơn bão 100 lần đăng nhập mỗi giây trong 60 giây làm hệ thống không có B5 sụp hẳn: p95 của các endpoint khác từ 15 ms lên 10,5 **giây**, 20 nghìn request không gửi được, 0,5% lỗi, 20-30 giây sau bão mới hồi lại. Có B5 (bulkhead 1 phép băm), p95 chỉ từ 16 lên 31 ms, không lỗi, hồi ngay khi bão tan. Mỗi tài khoản bị dò chịu đúng 5 lần sai, 94% lượt dò từ ít địa chỉ bị chặn trước khi băm. Cái giá: chỉ 21% lượt đăng nhập thật thành công trong bão, còn lại nhận 503 kèm `Retry-After`. Bulkhead 2 cho đăng nhập thật qua nhiều hơn (35%) nhưng p95 các endpoint khác lên 45 ms, nên mặc định giữ 1 trên máy 3 CPU. Khi không có bão, B5 không tốn gì đo được.
 - **B6 (xuất sơ đồ qua hàng đợi): API không còn sụp vì một đợt xuất, mọi yêu cầu có file, nhưng p95 vẫn tăng 64%** (mục 10). 30 yêu cầu xuất PNG sơ đồ lớn trong 10 giây, vẽ ngay trong request, làm 30 lần vẽ chạy cùng lúc trong app: app hết heap 2 GB, p95 của các endpoint khác từ 11 lên 238 ms, một phần ba yêu cầu xuất không có file (500, 504). Qua hàng đợi với một worker riêng, p95 chỉ từ 11 lên 18 ms, không lỗi, 30/30 có file sau 19 giây (p50), và giết worker giữa chừng thì job được làm lại, không mất job nào. Mức "tăng không quá 20%" chưa đạt vì worker vẽ trên chính các CPU của API: `nice` chia phần CPU nhưng không tách được hai luồng hyper-thread của một nhân. Worker thứ hai trên cùng máy không xuất nhanh hơn mà làm API chậm thêm.
 - **B7 giảm 15% dung lượng phiên bản trên Kaggle, dưới mục tiêu giảm 50% của QA-ST1.** Với 1.000 sơ đồ trong WH, 9.000 bản sao lưu dùng lại nội dung đã có. Trên W3, p95 lưu phiên bản tăng từ 47,0 lên 60,2 ms (+28%) vì CSDL phải băm các sơ đồ ghi trước B7 ở mỗi lần snapshot; migration V8 điền hash một lần và bỏ hẳn việc băm trong CSDL (mục 11.3). Khôi phục và xem phiên bản nằm trong khoảng dao động của mốc trước B7. LZ4 tăng khoảng 17% dung lượng so với pglz trong WH. Migration V7 mất 46,9 giây trên 148.345 phiên bản. [Chi tiết B7](#11-b7-lưu-phiên-bản-theo-nội-dung)
-- **B8 (cộng tác theo thao tác) chưa có số của Kaggle.** Chạy thử W4 trên máy dev với 20 người cùng sửa một sơ đồ 50 KB, mỗi người một node:
-  - cách cũ (đọc rồi PUT cả sơ đồ) bị 409 ở 39% số lần ghi và lan truyền p95 khoảng 1 giây;
-  - PATCH từng thao tác cộng WebSocket không có 409 nào, lan truyền p95 37 ms, mỗi lần sửa gửi 116 byte thay vì khoảng 80 KB.
+- **B8 (cộng tác theo thao tác) đạt QA-C1 ở 20 người sửa, cả 1 và 3 instance** (mục 12). 20 người cùng sửa một sơ đồ 50 KB, mỗi người một node, khoảng 1 lần mỗi giây:
+  - cách cũ (đọc rồi PUT cả sơ đồ) bị 409 ở 88% số lần ghi, chỉ 7,2 trong 20 lần sửa mỗi giây xong, lan truyền p95 2,7 giây;
+  - PATCH từng thao tác cộng WebSocket không có 409 nào, theo kịp 19,9 lần sửa mỗi giây, lan truyền p95 62-68 ms, mỗi lần sửa gửi 117 byte thay vì khoảng 420 KB.
 
-  Phiên `b8` đo lại trên máy đo chuẩn, thêm 50 người sửa và 3 instance (mục 12).
+  50 người sửa cùng một sơ đồ thì vượt trần của PATCH: vẫn không có 409 và mọi lần sửa đều xong (48-49 lần mỗi giây), nhưng các lần sửa xếp hàng trên khóa dòng của sơ đồ và lan truyền p95 lên 538-579 ms. Phiên đo tìm ra một lỗi: với 3 instance, khoảng 0,01% sự kiện tới phiên sai thứ tự (không mất gì, client bắt kịp được). Đã sửa ở `v2.8.1`: mỗi instance giao sự kiện của một sơ đồ theo thứ tự version.
 
 ## 2. Phiên đo
 
@@ -48,6 +48,7 @@
 
 - 2 lần lặp cho mỗi phép đo, các cấu hình chạy xen kẽ; warm-up 60 giây, đo 180 giây. Tổng 56 lần chạy, khoảng 4,7 giờ (14:45 tới 19:25 UTC, kể cả cài đặt, build và nạp dữ liệu). Các bảng dưới là trung vị qua các lần lặp (khoảng min-max trong báo cáo đầy đủ).
 - Phiên B7 chạy trên cùng loại máy Kaggle CPU với dữ liệu chuẩn scale 1,0, seed 20261123. Ma trận chạy xen kẽ 16 lượt, mỗi cặp cấu hình và kịch bản lặp hai lần. Từ đầu ma trận đến khi có báo cáo mất 112 phút, chưa tính cài đặt. [Báo cáo phiên `b7`](../../bench/results/20261207-201055-b7/report.md)
+- Phiên B8 cũng vậy: 16 lượt xen kẽ (W4 ở ba cấu hình với 20 và 50 người sửa, W2 400 req/s ở hai cấu hình), warm-up 180 giây, đo 180 giây, ma trận chạy khoảng 2 giờ. [Báo cáo phiên `b8`](../../bench/results/20261213-044756-b8/report.md)
 
 ## 3. B1: C0 → C1
 
@@ -172,7 +173,7 @@ W1 gần như toàn là ghi, nên cache L1 không giúp được (chênh lệch 
 | QA-R1 | W5 (bão đăng nhập): p95 các endpoint khác tăng ≤ 20%; chặn sau 5 lần sai mỗi email | C5: đúng 5 lần sai được kiểm tra mỗi tài khoản; p95 16 → 31 ms (+106%), không lỗi. Không có B5: p95 15 ms → 10,5 s, 0,5% lỗi | **Đạt một phần**: chặn đúng 5 lần; p95 tăng gấp đôi thay vì sụp đổ, chưa tới mức 20% (mục 9.2) |
 | QA-P4 | W6 (30 yêu cầu xuất PNG sơ đồ lớn trong 10 giây): p95 các endpoint khác tăng ≤ 20%, 100% job xong | C6 (hàng đợi, 1 worker): p95 11,0 → 17,9 ms (+64%), 30/30 có file, kể cả khi giết worker giữa chừng. Đồng bộ (C6s): +2.040%, 20/30 có file, app hết heap | **Đạt một phần**: mọi job xong, API không sụp; p95 tăng 64% vì worker chung CPU với API (mục 10.5) |
 | QA-ST1 | 1.000 sơ đồ × 50 phiên bản (mỗi lần sửa ~2%) kèm khôi phục, mục tiêu giảm dung lượng ≥ 50% | Kaggle WH: C6 550,7 MB → C7 468,0 MB (−15,0%), C7z 548,3 MB (−0,4%). C7 và C7z dùng lại nội dung cho 9.000 bản sao lưu. | **Không đạt.** Bản trùng chiếm 15,3% số phiên bản. Khử trùng lặp nguyên khối chỉ gộp các bản trùng hệt. [Mục 11.2](#112-dung-lượng-qa-st1) |
-| QA-C1 | W4 (mỗi người sửa một phần tử khác nhau): 409 gần bằng 0, lan truyền p95 ≤ 200 ms | Mới có số máy dev, 20 người sửa: PUT cả sơ đồ 39,4% 409, lan truyền p95 1.032 ms; PATCH 0%, 37 ms | **Chờ phiên Kaggle `b8`** ([mục 12](#12-b8-cộng-tác-theo-thao-tác)) |
+| QA-C1 | W4 (mỗi người sửa một phần tử khác nhau): 409 gần bằng 0, lan truyền p95 ≤ 200 ms | 20 người sửa: PUT cả sơ đồ (C7) 88,3% 409, lan truyền p95 2.685 ms; PATCH 0% 409, p95 68 ms (C8) và 62 ms (C8x3, 3 instance). 50 người sửa: PATCH 0% 409, p95 538-579 ms | **Đạt** ở 20 người sửa, mức của kế hoạch. 50 người sửa một sơ đồ vượt trần của khóa dòng (khoảng 50 lần sửa mỗi giây với sơ đồ 50 KB, [mục 12.4](#124-phiên-kaggle-b8)) |
 | QA-M1 | Domain không import thư viện mới; `ArchitectureTest` xanh | Xanh ở mọi commit | **Đạt** |
 
 Số câu lệnh của W3 chỉ giảm 31% ở B1 vì mỗi lần mở sơ đồ vẫn cần một câu đọc nội dung. B1 bỏ các lần đọc thừa và lượng dữ liệu đi kèm, không bỏ được chính lần đọc đó; việc đó thuộc về B2 (cache), và cộng cả hai thì số câu lệnh giảm 58%.
@@ -628,6 +629,62 @@ Docker Desktop trên Windows, một instance, 20 người sửa, pha đo 30-45 g
 
 PATCH vẫn đưa `data` qua app hai lần như PUT: đọc để áp, ghi kết quả. Chỗ khác là nội dung này không còn đi qua mạng giữa client và server.
 
+### 12.4 Phiên Kaggle `b8`
+
+Phiên [`20261213-044756-b8`](../../bench/results/20261213-044756-b8/report.md) chạy trên cùng loại máy như các phiên trước (mục 2), dữ liệu chuẩn scale 1,0. Cache `two-level`, heap 2 GB mỗi instance.
+
+| Cấu hình | Mã | Cách sửa | Instance |
+|---|---|---|---|
+| C7 | `v2.7.1` (`f26bb58`) | put: đọc sơ đồ, PUT cả sơ đồ, 409 thì thử lại (tối đa 10 lần) | 1, pool 12 |
+| C8 | `v2.8-b8` (`b4ba29d`) | patch: PATCH một thao tác, nhận thay đổi qua STOMP | 1, pool 12 |
+| C8x3 | `v2.8-b8` (`b4ba29d`) | patch | 3 sau Nginx, pool 4 mỗi instance, sự kiện giữa các instance qua Redis |
+
+W4, trung vị (min–max) hai lần lặp:
+
+| Người sửa | Cấu hình | Sửa xong/giây | 409 (% lần ghi) | Byte gửi / nhận mỗi lần sửa | Xác nhận p50 / p95 (ms) | Lan truyền p50 / p95 / p99 (ms) | QA-C1 |
+|---|---|---|---|---|---|---|---|
+| 20 | C7 | 7,2 (7,1–7,3) | 88,3% | 417 KB / 470 KB | 889 / 2.402 | 1.114 / 2.685 / 3.652 | không đạt |
+| 20 | C8 | 19,9 | 0% | 117 B / 7,4 KB | 31 / 71 (53–88) | 30 / **68** (52–85) / 103 | **đạt** |
+| 20 | C8x3 | 19,9 | 0% | 117 B / 7,4 KB | 32 / 64 (57–70) | 30 / **62** (56–69) / 92 | **đạt** |
+| 50 | C7 | 2,7 (2,6–2,7) | 95,3% | 1.047 KB / 1.101 KB | 4.026 / 8.699 | 4.393 / 9.216 / 10.276 | không đạt |
+| 50 | C8 | 47,9 (46,0–49,8) | 0% | 118 B / 18,5 KB | 186 / 667 (337–996) | 140 / 538 (279–796) / 1.003 | không đạt |
+| 50 | C8x3 | 48,9 (48,6–49,3) | 0% | 118 B / 18,5 KB | 194 / 609 (540–678) | 158 / 579 (518–640) / 878 | không đạt |
+
+![W4: sửa xong mỗi giây, 409 và lan truyền](../../bench/results/20261213-044756-b8/charts/collab_w4.png)
+
+**Tính hợp lệ.** Cả 16 lượt chạy hết. Version của sơ đồ tăng đúng bằng số lần sửa xong ở cả 12 lượt W4. Cảnh báo của bộ đo ([bảng kiểm tra](../../bench/results/20261213-044756-b8/report.md#kiểm-tra-tính-hợp-lệ-của-phép-đo)):
+- Mọi lượt C7 và mọi lượt 50 người sửa dùng 0,93–1,0 CPU k6 (ngưỡng 0,8). Với C7 đó là giới hạn của cách cũ (dưới đây); với patch ở 50 người sửa, k6 gần bão hòa cùng lúc với server.
+- Ba lượt C8x3 có sự kiện sai thứ tự (mục 12.5).
+- Hai lượt W2 gặp Kaggle khựng lại (lệnh Redis hết thời gian chờ, iteration bị bỏ): `C7_w2_fixed400_r1` trong pha đo, `C8_w2_fixed400_r2` trong warm-up.
+
+**Kết quả.**
+- **QA-C1 đạt ở 20 người sửa**, mức kế hoạch đặt ra, ở cả 1 và 3 instance. Không có 409; lan truyền p95 62–68 ms, gần bằng thời gian một lần PATCH; mỗi lần sửa gửi 117 byte, mỗi người theo dõi nhận một tin khoảng 380 byte. 3 instance không chậm hơn 1 instance dù sự kiện phải đi qua Redis.
+- **Cách cũ không theo kịp nhịp sửa.** Ở 20 người sửa, 88% lần PUT bị 409 và chỉ 7,2 trong 20 lần sửa mỗi giây xong. 26% lần sửa hỏng sau 10 lần thử lại (0,88¹⁰ ≈ 28%), số còn lại bị bỏ lượt vì lần trước của cùng người chưa xong. Ở 50 người là 95% và 2,7 lần mỗi giây. Nút thắt là k6, phải gửi và đọc 0,4–1 MB cho mỗi lần sửa (0,99–1,0 CPU), không phải server: CPU app 0,34–0,39 nhân, p95 phía server 6–15 ms. Một client thật cũng phải đọc và gửi lại cả sơ đồ nhiều lần như vậy, nên số này là cận trên của cách cũ chứ không phải cận dưới.
+- **50 người sửa một sơ đồ vượt trần của PATCH**, dù vẫn không có 409 và mọi lần sửa đều xong. Các lần sửa cùng một sơ đồ chạy nối tiếp trên khóa dòng, và `pg_stat_statements` cho thấy chúng xếp hàng ở đó:
+
+| Lượt | `SELECT … FOR UPDATE` (chờ khóa, ms trung bình) | `UPDATE` cả nội dung (ms) | Đọc `data` (ms) | Ghi nhật ký `diagram_ops` (ms) |
+|---|---|---|---|---|
+| C8, 20 người, r1 / r2 | 3,9 / 6,9 | 4,3 / 4,8 | 1,4 / 1,6 | 0,3 / 0,4 |
+| C8x3, 20 người, r1 / r2 | 15,8 / 19,3 | 4,8 / 5,1 | 1,5 / 1,7 | 0,3 / 0,3 |
+| C8, 50 người, r1 / r2 | 61,6 / 120,9 | 5,0 / 5,7 | 1,9 / 2,4 | 0,4 / 0,5 |
+| C8x3, 50 người, r1 / r2 | 189,9 / 159,6 | 6,2 / 5,9 | 2,3 / 2,2 | 0,4 / 0,4 |
+
+  Phần việc trong khóa gần như không đổi theo số người: `UPDATE` ghi lại cả nội dung (khoảng 14 KB WAL mỗi lần), đọc `data`, ghi một dòng nhật ký, cộng phần áp thao tác, tính hash và các vòng đi về giữa app và CSDL. Cộng lại mỗi lần sửa giữ khóa khoảng 20 ms, nên một sơ đồ 50 KB nhận được khoảng 50 lần sửa mỗi giây. 48–49 lần mỗi giây là đã sát trần; hai lần lặp chênh nhau nhiều (lan truyền p95 279 và 796 ms ở C8), đúng kiểu hàng đợi gần bão hòa. 3 instance không nâng được trần vì mọi lần sửa vẫn chờ cùng một dòng. Mỗi lần sửa đang chờ khóa còn giữ một kết nối CSDL, nên với pool 4 mỗi instance có lúc 22 request chờ kết nối. [SQL C8, 50 người](../../bench/results/20261213-044756-b8/C8_w4_closed50_r1/pg_stat_statements.csv)
+- **W2 400 req/s không chậm đi vì hạ tầng cộng tác.** p95 97,4 (90,2–104,7) ms ở C7 và 48,9 (20,0–77,8) ms ở C8, cả hai 0% lỗi, SQL mỗi request 0,65 như nhau. Ở cả hai cặp lần lặp chạy kề nhau, C8 không chậm hơn C7 (r1: 104,7 và 77,8 ms; r2: 90,2 và 20,0 ms). Máy ở phiên này nhiễu hơn phiên `b7` (W2 400 req/s p95 17–18 ms): ba trong bốn lượt có p95 trên 75 ms và cả bốn có iteration bị bỏ, hai lượt kèm lệnh Redis hết thời gian chờ. Vì vậy W2 ở đây chỉ cho thấy B8 không làm chậm, không dùng để so với các phiên khác. Dung lượng phiên bản W2 lệch −3% (−7% tới +1%), trong khoảng nhiễu. Migration V9 (bảng `diagram_ops`) chạy 0,063 giây trên CSDL mẫu.
+
+### 12.5 Sự kiện sai thứ tự ở 3 instance và bản sửa `v2.8.1`
+
+Ở C8x3, k6 thấy 13, 83 và 100 version "hụt" ở ba trong bốn lượt (khoảng 0,01% số lần giao sự kiện). Không có gì bị mất:
+- mỗi version hụt đều tới ngay sau đó (số lần sai thứ tự bằng đúng số version hụt);
+- server không bỏ sự kiện nào và không lần publish lên Redis nào lỗi (`diagramio.collab.events`, [bảng dòng sự kiện](../../bench/results/20261213-044756-b8/report.md#cộng-tác-w4-b8));
+- version tăng đúng bằng số lần sửa xong.
+
+Nguyên nhân: mỗi instance giao thẳng sự kiện của chính nó cho các phiên của nó, còn sự kiện của instance khác đi vòng qua Redis. Khi `v` được ghi ở instance A và `v + 1` ngay sau đó ở instance B, phiên nối vào B có thể nhận `v + 1` trước khi `v` qua Redis tới nơi. Dữ liệu vẫn đúng vì client thấy hụt thì gọi `ops?since`, nhưng mỗi lần như vậy là một request thừa và một lúc trạng thái nhảy cóc. Nó cũng cho phép một `ops` tới phiên trước `replaced` của lần thôi công khai đứng trước nó.
+
+Bản sửa (`v2.8.1`, [ADR-0010](../adr/0010-cong-tac-theo-thao-tac.md) mục 4): mỗi instance giao các sự kiện có version của một sơ đồ theo đúng thứ tự version. Sự kiện tới sớm chờ version trước nó tối đa `diagramio.collab.reorder-wait` (100 ms); quá hạn thì giao tiếp và client bắt kịp như trước. Khi không có gì sai thứ tự thì không thêm độ trễ nào. Bộ đếm mới `held`, `missed`, `late` của `diagramio.collab.events` có trong báo cáo W4, nên lượt đo sau thấy được bao nhiêu sự kiện phải chờ.
+
+Kiểm chứng trên máy dev: `CollaborationOrderingE2eTest` chạy hai instance thật, kết nối Redis của một instance đi qua proxy chậm 20 ms. Khi tắt bước sắp thứ tự (`-Ddiagramio.test.reorder-wait=0ms`), test thất bại ở cả hai lần thử, với phiên nhận version 4 trước 3. Khi bật, test qua ở ba lần chạy liên tiếp: mọi phiên trên hai instance nhận đủ 80 version đúng thứ tự, không version nào bị bỏ qua. Số của bản sửa trên Kaggle sẽ có ở lượt đo cuối (mục 14).
+
 ## 13. Giới hạn
 
 - Hai lần lặp cho mỗi phép đo (khoảng min-max chỉ có hai điểm); chọn để vừa một phiên Kaggle 12 giờ.
@@ -638,12 +695,12 @@ PATCH vẫn đưa `data` qua app hai lần như PUT: đọc để áp, ghi kết
 - B7 dùng WH cho dung lượng vì cả sáu lượt hoàn tất cùng một lịch sử. k6 gần hết một vCPU, nên số độ trễ WH chỉ dùng để tham khảo. W3 là phép so độ trễ phiên bản chính; W2 chỉ có một cặp lượt phù hợp để đối chiếu (mục 11.1).
 - SLO p95 ≤ 100 ms không hợp với W3 (PUT 1 MB đã gần 150 ms). Báo cáo dùng thêm "phục vụ kịp tới" cho W3.
 - Máy ảo Kaggle có thể bị chiếm CPU giữa phiên (steal tới 10,6% trong phiên `b3`). Kiểm tra tính hợp lệ chỉ cảnh báo khi steal trung bình cả pha đo vượt 5%, nên những đợt ngắn vẫn lọt qua. Khi một chênh lệch nhỏ (dưới 10%) quan trọng, cần xem CPU k6 cho mỗi request như một tiến trình đối chứng (mục 7.3).
-- B8 mới chạy thử trên máy dev (mục 12.2). W4 đo một sơ đồ cỡ M; với sơ đồ lớn, mỗi PATCH giữ khóa dòng lâu hơn (đọc, áp, ghi lại cả nội dung), nên số lần sửa một sơ đồ mỗi giây giảm theo kích thước.
+- W4 đo một sơ đồ cỡ M (50 KB). Trần khoảng 50 lần sửa mỗi giây là của cỡ đó; với sơ đồ lớn, mỗi PATCH giữ khóa dòng lâu hơn (đọc, áp, ghi lại cả nội dung), nên trần thấp hơn. Cách cũ (put) bị k6 chặn (gần 1 CPU), nên số của nó là của client bộ đo, không phải trần của server. Bản sửa thứ tự sự kiện (`v2.8.1`) mới được kiểm chứng bằng test trên máy dev; phiên `b8` đo bản trước đó.
 
 ## 14. Việc tiếp theo
 
-1. Phiên Kaggle `b8` (tag `v2.8-b8`, khoảng 2 giờ) cho số của B8 trên máy đo chuẩn, gồm 50 người sửa và 3 instance (mục 12).
-2. Lượt đo cuối của pha 2 (C0 so với C-final) có thêm số cho chỗ sửa 2, 3 của B4 (mục 8.5).
+1. Lượt đo cuối của pha 2 (C0 so với C-final = `v2.8.1`) có thêm số cho chỗ sửa 2, 3 của B4 (mục 8.5), và chạy lại W4 với 3 instance để đo bản sửa thứ tự sự kiện (mục 12.5).
+2. Tùy chọn cho B8 (mục 12.4): gộp các lần sửa cùng một sơ đồ thành một lần ghi (mục 5 của kế hoạch B8), nếu cần hơn khoảng 50 lần sửa mỗi giây trên một sơ đồ.
 3. Tùy chọn cho B6 (mục 10.7): ma trận `b6r` (tag `v2.6.1`, khoảng 1 giờ) đo worker SCHED_IDLE so với `nice 10`, để biết riêng lập lịch thì kéo p95 về được bao nhiêu trên cùng CPU.
 4. Tùy chọn cho B5 (mục 9.2): giới hạn tốc độ băm mật khẩu thay cho số phép băm cùng lúc, nếu cần giữ các endpoint khác trong mức +20% khi có bão.
 5. Tùy chọn: ma trận `tune` (pool Hikari 20, virtual threads). Phiên `b3` cho thấy pool 10 thừa ở 400 req/s: trung bình 0,7-1,0 kết nối đang dùng, không request nào phải chờ. Vì vậy B4 dùng tổng 12 kết nối chia đều cho các instance (12, 6, 4).

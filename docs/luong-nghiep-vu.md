@@ -335,5 +335,6 @@ sequenceDiagram
   - Trước mỗi sự kiện, phiên kiểm tra quyền quá 5 giây được kiểm tra lại.
 - **Nhiều instance.**
   - Sự kiện đi giữa các instance qua Redis pub/sub. Redis lỗi thì client ở instance khác lỡ sự kiện và tự bắt kịp bằng `ops?since=`.
+  - Mỗi instance giao sự kiện của một sơ đồ theo thứ tự version, dù sự kiện của chính nó tới ngay còn của instance khác phải qua Redis: sự kiện tới sớm chờ version trước nó tối đa 100 ms (`diagramio.collab.reorder-wait`), quá hạn thì giao tiếp và client bắt kịp như trên.
   - Instance tắt thì đóng mọi phiên với mã 1001; client nối lại (qua Nginx sang instance khác) rồi bắt kịp.
 - **Nhật ký thao tác.** Mỗi sơ đồ giữ 500 lô gần nhất trong `diagram_ops`. PUT và khôi phục không ghi nhật ký, nên bắt kịp qua version của chúng nhận 410.

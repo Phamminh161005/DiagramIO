@@ -197,7 +197,7 @@ sequenceDiagram
 
 ### Cộng tác theo thao tác
 
-PATCH khóa dòng sơ đồ, áp lô thao tác lên bản mới nhất, ghi nội dung và lô vào nhật ký trong một transaction. Sau commit, sự kiện được giao cho các phiên của instance đó và gửi qua Redis tới các instance khác; client hụt sự kiện thì bắt kịp từ nhật ký. [Luồng cộng tác](../luong-nghiep-vu.md#12-cộng-tác-theo-thao-tác) · [ADR-0010](../adr/0010-cong-tac-theo-thao-tac.md)
+PATCH khóa dòng sơ đồ, áp lô thao tác lên bản mới nhất, ghi nội dung và lô vào nhật ký trong một transaction. Sau commit, sự kiện được giao cho các phiên của instance đó và gửi qua Redis tới các instance khác. Mỗi instance giao sự kiện của một sơ đồ theo thứ tự version (sự kiện tới sớm chờ version trước nó tối đa 100 ms); client hụt sự kiện thì bắt kịp từ nhật ký. [Luồng cộng tác](../luong-nghiep-vu.md#12-cộng-tác-theo-thao-tác) · [ADR-0010](../adr/0010-cong-tac-theo-thao-tac.md)
 
 ```mermaid
 sequenceDiagram
@@ -211,9 +211,9 @@ sequenceDiagram
     A->>DB: UPDATE diagrams (version + 1, content_hash)
     A->>DB: xóa lô quá cũ và thêm lô mới vào diagram_ops; COMMIT
     A->>Bus: publish sau commit
-    Bus->>WS: giao cho phiên của instance này (một luồng, theo thứ tự)
+    Bus->>WS: giao cho phiên của instance này (một luồng, theo thứ tự version)
     Bus->>R: gửi cho instance khác
-    R-->>WS: instance khác giao cho phiên của nó
+    R-->>WS: instance khác sắp theo version rồi giao cho phiên của nó
 ```
 
 ### Xuất file và vận hành nhiều instance

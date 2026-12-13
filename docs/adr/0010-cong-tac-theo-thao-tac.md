@@ -1,6 +1,6 @@
 # ADR-0010: Cộng tác theo thao tác: sửa từng phần tử qua PATCH, server sắp thứ tự, sự kiện qua WebSocket STOMP (B8)
 
-- Trạng thái: Đã triển khai và kiểm chứng bằng test; đã chạy thử W4 trên máy dev; chờ phiên Kaggle `b8`.
+- Trạng thái: Đã triển khai, kiểm chứng bằng test và đo trên Kaggle (phiên `b8`). Phiên đo tìm ra sự kiện tới sai thứ tự khi chạy nhiều instance; bản sửa là `v2.8.1` (mục 4).
 - Mốc: B8 trong [kế hoạch pha 2](../ke-hoach-pha-2.md) (Could, điểm cộng)
 - Phạm vi:
   - Thêm `PATCH /api/v1/diagrams/{id}/content`, `GET /api/v1/diagrams/{id}/ops?since=` và WebSocket STOMP tại `/api/v1/ws`.
@@ -109,8 +109,15 @@ CREATE TABLE diagram_ops (
 - **`DiagramEventBus`** (infrastructure) là cài đặt của port:
   - Giao thẳng sự kiện của chính instance cho các phiên ở đó, không vòng qua Redis.
   - Gửi sự kiện cho các instance khác qua kênh Redis pub/sub riêng, tách khỏi kênh của cache. Tin mang id instance gửi; instance bỏ qua tin của chính mình.
-  - Mọi sự kiện xếp vào **một hàng đợi có giới hạn** (`event-queue`, 10.000) và được **một luồng** giao lần lượt. Nhờ vậy thứ tự được giữ, và request không phải chờ gửi tới các phiên.
+  - Mọi sự kiện xếp vào **một hàng đợi có giới hạn** (`event-queue`, 10.000) và được **một luồng** giao lần lượt, nên request không phải chờ gửi tới các phiên.
   - Hàng đợi đầy thì bỏ sự kiện và đếm ở `diagramio.collab.events{result=dropped}`; client thấy hụt version và tự bắt kịp.
+- **Giao theo thứ tự version của từng sơ đồ** (`EventSequencer`, thêm ở `v2.8.1`):
+  - Một luồng giao chỉ giữ thứ tự *tới*. Sự kiện của chính instance đi thẳng, còn của instance khác đi vòng qua Redis. Hai lần PATCH nối tiếp trên hai instance (`v` ở A, `v + 1` ở B) vì vậy có thể tới phiên nối vào B theo thứ tự `v + 1` rồi `v`. Phiên `b8` đo được 13-100 lần như vậy mỗi lần chạy 3 instance (mục Đo).
+  - Sự kiện có version (`ops`, `replaced`) mà version trước nó chưa giao thì được giữ lại, lâu nhất `diagramio.collab.reorder-wait` (mặc định 100 ms) kể từ lúc nó tới. Version còn thiếu tới thì cả chuỗi được giao theo thứ tự. Hết hạn mà vẫn thiếu (sự kiện mất thật: Redis lỗi, hàng đợi đầy ở instance gửi) thì giao tiếp và bỏ qua chỗ hụt; client thấy hụt và bắt kịp như trước. Sự kiện tới sau khi đã bỏ qua, hoặc trùng, bị bỏ.
+  - Sự kiện đầu tiên của một sơ đồ (hoặc sau 60 giây không có sự kiện) được giao ngay, vì chưa biết version trước nó. `Deleted` và `AccessChanged` không có version, được giao ngay; sau `Deleted`, sự kiện có version còn tới của sơ đồ đó bị bỏ.
+  - Khi không có gì sai thứ tự thì không thêm độ trễ nào. Lúc Redis lỗi, sự kiện ngay sau một sự kiện mất chờ thêm tối đa 100 ms. Mỗi sơ đồ giữ tối đa 1.024 sự kiện, quá thì thôi chờ ngay.
+  - Bộ đếm `diagramio.collab.events{result=held|missed|late}`: sự kiện phải chờ, số version bị bỏ qua sau khi chờ, sự kiện tới muộn hoặc trùng. `reorder-wait: 0` tắt bước này (giao theo thứ tự tới, như `v2.8-b8`).
+  - Thứ tự cũng giữ quyền đúng: một `replaced` vì sơ đồ thôi công khai luôn tới `LiveSessions` trước các `ops` sau nó, nên phiên vừa mất quyền không nhận các `ops` đó trước khi bị kiểm tra lại.
   - `publish` không bao giờ ném lỗi. Redis lỗi thì instance khác lỡ sự kiện, và client của chúng bắt kịp như trên. Sự kiện không phải nơi giữ dữ liệu, nhật ký mới là nơi đó.
 - **Không dùng broker STOMP ngoài** (RabbitMQ, ActiveMQ relay). Mỗi instance dùng broker trong bộ nhớ, chỉ phục vụ phiên nối vào nó; sự kiện giữa các instance đi qua Redis đã có.
 
@@ -189,9 +196,10 @@ CREATE TABLE diagram_ops (
 
 - **Sửa hai phần tử khác nhau không còn 409.** Sửa cùng một trường thì lần áp sau thắng.
 - **Một lần sửa chỉ gửi thao tác (khoảng 100 byte)** thay vì cả sơ đồ. Chiều nhận nhiều lên theo số người theo dõi: mỗi sự kiện tới mọi phiên.
-- **PATCH giữ khóa dòng trong lúc đọc, áp, ghi lại cả nội dung và tính hash**, nên các lần sửa cùng một sơ đồ chạy nối tiếp. Đoạn này ngắn với sơ đồ cỡ vừa nhưng dài theo kích thước nội dung. Hướng tiếp khi một sơ đồ có rất nhiều người sửa là mục 5 của kế hoạch: một luồng ghi trong bộ nhớ, gộp nhiều lô thành một lần ghi.
+- **PATCH giữ khóa dòng trong lúc đọc, áp, ghi lại cả nội dung và tính hash**, nên các lần sửa cùng một sơ đồ chạy nối tiếp. Với sơ đồ 50 KB, phiên `b8` cho thấy một sơ đồ nhận được khoảng 50 lần sửa mỗi giây: ở 20 người sửa (20 lần/giây) lan truyền p95 là 62-68 ms, ở 50 người sửa thì mỗi PATCH chờ khóa trung bình 62-190 ms và lan truyền p95 lên 538-579 ms (mục Đo). Trần này giảm theo kích thước nội dung. Hướng tiếp khi một sơ đồ có rất nhiều người sửa là mục 5 của kế hoạch: một luồng ghi trong bộ nhớ, gộp nhiều lô thành một lần ghi.
 - **Mỗi lần PATCH ghi thêm một dòng nhật ký.** Nhật ký có giới hạn (500 lô mỗi sơ đồ) và được dọn trong cùng câu lệnh.
 - **PUT và khôi phục vẫn chạy như trước.** Version của chúng không có lô trong nhật ký: người đang theo dõi nhận `replaced`, còn ai bắt kịp qua đó thì nhận 410 và tải lại.
+- **Sự kiện của một sơ đồ tới mỗi phiên theo thứ tự version** (từ `v2.8.1`), kể cả khi người sửa nối vào nhiều instance. Đổi lại, khi Redis mất một sự kiện, các sự kiện sau nó tới trễ thêm tối đa `reorder-wait` (100 ms).
 - **Mỗi instance giữ các phiên WebSocket của nó** (bộ nhớ, heartbeat 10 giây mỗi chiều, một kết nối qua Nginx). Tắt hay khởi động lại instance đóng phiên với 1001; client nối lại.
 - `ArchitectureTest` có thêm luật: chỉ `api`, `config` và `infrastructure.security` được dùng `org.springframework.messaging` và `org.springframework.web.socket`. Domain không biết WebSocket.
 - Quy tắc mới trong `AGENTS.md`: sự kiện sau commit, interceptor từ chối khung chứ không ném lỗi, kiểm tra lại quyền của phiên, phase của broker, cấu hình WebSocket của Nginx, nhật ký và 410.
@@ -219,6 +227,10 @@ CREATE TABLE diagram_ops (
   - `NginxFailoverE2eTest`: WebSocket qua Nginx, và reload không bị phiên đang mở giữ lại.
   - Đã thử bỏ `PHASE` và `worker_shutdown_timeout`: các test này thất bại.
 - **Đơn vị**: `LiveSessionsTest`, `StompAccessInterceptorTest`, `DiagramEventBusTest`, `RedisDiagramEventChannelTest`.
+- **Thứ tự sự kiện (`v2.8.1`)**:
+  - `EventSequencerTest` (14 ca, đồng hồ giả): giao theo thứ tự, sự kiện tới sớm chờ rồi theo sau, version không tới bị bỏ qua sau hạn chờ và bản tới muộn bị bỏ, mỗi sự kiện chờ tính từ lúc nó tới, trùng bị bỏ, các sơ đồ độc lập, `AccessChanged` không chờ, `Deleted` bỏ sự kiện đang chờ và sự kiện sau nó, quên sơ đồ lâu không có sự kiện, giới hạn số sự kiện chờ, `reorder-wait: 0`.
+  - `DiagramEventBusTest`: sự kiện từ instance khác tới muộn vẫn tới phiên trước sự kiện mới hơn của chính instance; version không tới bị bỏ qua sau hạn chờ.
+  - `CollaborationOrderingE2eTest`: hai instance thật, kết nối Redis của một instance đi qua proxy TCP chậm 20 ms (`DelayingTcpProxy`). 4 người sửa xen kẽ trên hai instance, mỗi người 20 PATCH; mỗi phiên trên hai instance phải nhận đủ version 3-82 đúng thứ tự, không version nào bị bỏ qua. Với `-Ddiagramio.test.reorder-wait=0ms` (tắt bước sắp thứ tự) test thất bại ở cả hai lần thử.
 - **Không đổi hành vi**: `SqlPerRequestE2eTest` (thêm 4 dòng của B8, các dòng cũ giữ nguyên), `ArchitectureTest`, toàn bộ `./mvnw verify`.
 
 ## Đo
@@ -262,4 +274,19 @@ Docker Desktop trên Windows, một instance, cache `local`, k6 2.3.0 trong cont
 
 ### Phiên Kaggle `b8`
 
-Chưa chạy. Phiên `b8` cho số của 50 người sửa, của 3 instance (sự kiện qua Redis) và W2 400 req/s, trên máy đo chuẩn.
+Phiên [`20261213-044756-b8`](../../bench/results/20261213-044756-b8/report.md), Kaggle CPU (Intel Xeon 2,20 GHz, 4 vCPU), CPU 0-2 cho hệ thống được đo, CPU 3 cho k6. C7 = `v2.7.1` (put), C8 = `v2.8-b8` (patch, 1 instance, pool 12), C8x3 = `v2.8-b8` (patch, 3 instance sau Nginx, pool 4 mỗi instance, sự kiện qua Redis). Mỗi phép đo 2 lần lặp; trung vị (min-max).
+
+| Người sửa | Cấu hình | Sửa xong/giây | 409 (% lần ghi) | Byte gửi / nhận mỗi lần sửa | Xác nhận p50 / p95 (ms) | Lan truyền p50 / p95 / p99 (ms) | QA-C1 |
+|---|---|---|---|---|---|---|---|
+| 20 | C7 put | 7,2 | 88,3% | 417 KB / 470 KB | 889 / 2.402 | 1.114 / 2.685 / 3.652 | không đạt |
+| 20 | C8 patch | 19,9 | 0% | 117 B / 7,4 KB | 31 / 71 | 30 / 68 (52-85) / 103 | **đạt** |
+| 20 | C8x3 patch | 19,9 | 0% | 117 B / 7,4 KB | 32 / 64 | 30 / 62 (56-69) / 92 | **đạt** |
+| 50 | C7 put | 2,7 | 95,3% | 1.047 KB / 1.101 KB | 4.026 / 8.699 | 4.393 / 9.216 / 10.276 | không đạt |
+| 50 | C8 patch | 47,9 (46,0-49,8) | 0% | 118 B / 18,5 KB | 186 / 667 | 140 / 538 (279-796) / 1.003 | không đạt |
+| 50 | C8x3 patch | 48,9 | 0% | 118 B / 18,5 KB | 194 / 609 | 158 / 579 (518-640) / 878 | không đạt |
+
+- **QA-C1 đạt ở 20 người sửa, mức kế hoạch đặt ra**, ở cả 1 và 3 instance: không có 409, lan truyền p95 62-68 ms, mỗi lần sửa gửi 117 byte thay vì cả sơ đồ.
+- **Cách cũ không theo kịp nhịp sửa.** Ở 20 người sửa, 88% lần PUT bị 409 và chỉ 7,2 trong 20 lần sửa mỗi giây xong; 26% lần sửa hỏng sau 10 lần thử lại (0,88^10 ≈ 28%). Ở 50 người là 95% và 2,7 lần mỗi giây. Nút thắt là k6 (0,99-1,0 CPU để gửi và đọc 0,4-1 MB mỗi lần sửa), không phải server: CPU app 0,34-0,39 nhân, p95 server 6-15 ms. Một client thật không tốn ít hơn: mỗi lần sửa vẫn phải đọc và gửi lại cả sơ đồ vài lần.
+- **50 người sửa một sơ đồ là trên trần của PATCH**, dù không có 409 và mọi lần sửa đều xong. Trong `pg_stat_statements`, `SELECT ... FOR UPDATE` chờ khóa trung bình 3,9-6,9 ms ở 20 người (C8) nhưng 62-121 ms ở 50 người (C8) và 160-190 ms (C8x3). Phần làm việc trong khóa không đổi: `UPDATE` cả nội dung 4,3-6,2 ms (khoảng 14 KB WAL mỗi lần), đọc `data` 1,4-2,4 ms, ghi nhật ký 0,3-0,5 ms, cộng phần áp thao tác, tính hash và các vòng đi về giữa app và CSDL. Mỗi lần sửa giữ khóa khoảng 20 ms, nên một sơ đồ 50 KB nhận được khoảng 50 lần sửa mỗi giây; 48-49 lần mỗi giây là đã sát trần, và hai lần lặp chênh nhau nhiều (lan truyền p95 279 và 796 ms ở C8), đúng kiểu hàng đợi gần bão hòa. 3 instance không nâng được trần vì mọi lần sửa vẫn xếp hàng trên cùng một dòng; mỗi lần sửa đang chờ khóa còn giữ một kết nối CSDL, nên với pool 4 mỗi instance có lúc tới 22 request phải chờ kết nối. k6 cũng dùng 0,93-0,94 CPU ở mức này.
+- **Sự kiện sai thứ tự ở 3 instance (đã sửa ở `v2.8.1`).** k6 thấy 13, 83 và 100 version "hụt" ở ba trong bốn lần chạy C8x3 (khoảng 0,01% số lần giao), và mỗi version hụt đều tới sau đó: số lần sai thứ tự bằng đúng số version hụt, và server không bỏ sự kiện nào (`dropped` 0, `remote_failed` 0). Đó là sự kiện của instance này giao thẳng vượt sự kiện của instance khác đang đi qua Redis. Dữ liệu không sai (client bắt kịp qua `ops?since`, version tăng đúng bằng số lần sửa xong ở cả 12 lần chạy), nhưng mỗi lần như vậy là một request thừa và một khoảng client hiển thị trạng thái nhảy cóc. Bản sửa là bước sắp thứ tự ở mục 4; `CollaborationOrderingE2eTest` tái hiện lỗi trên máy dev và giữ cho nó không quay lại. Lượt đo cuối của pha 2 chạy lại W4 3 instance để đo bản sửa trên Kaggle.
+- **W2 400 req/s không chậm đi vì hạ tầng cộng tác:** p95 97,4 (90,2-104,7) ms ở C7 và 48,9 (20,0-77,8) ms ở C8, cả hai cùng 0% lỗi. Ở cả hai cặp lần lặp chạy kề nhau C8 không chậm hơn C7. Máy ở phiên này nhiễu (lệnh Redis hết thời gian chờ ở hai lượt, iteration bị bỏ ở cả bốn), nên khoảng dao động rộng và số này không dùng để so với phiên khác. Migration V9 chạy 0,063 giây.

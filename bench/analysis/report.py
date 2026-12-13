@@ -431,6 +431,16 @@ def collab_metrics(run: Run) -> dict | None:
              ok_total=count("collab_edits{outcome:ok}"), version_advance=run.value("collab_version_advance", "value"))
     c["qa_c1"] = (None if c["conflict_rate"] is None or c["prop_p95"] is None
                   else c["conflict_rate"] < QA_C1_CONFLICT and c["prop_p95"] <= QA_C1_PROPAGATION_MS)
+    # Sự kiện ở server, cả lần chạy, mọi instance: held = tới sớm phải chờ version trước (EventSequencer, v2.8.1),
+    # missed = version được bỏ qua sau reorder-wait, late = tới muộn hoặc trùng nên bị bỏ, dropped = hàng đợi đầy,
+    # remote_failed = publish lên Redis lỗi. None khi bản đang đo chưa có bộ đếm đó (held/late/missed trước v2.8.1).
+    for result in ("held", "missed", "late", "dropped", "remote_failed"):
+        c[f"events_{result}"] = None
+    if run.start is not None:
+        whole = (run.start - 30, run.start + run.warmup + run.measure + 30)
+        for result in ("held", "missed", "late", "dropped", "remote_failed"):
+            c[f"events_{result}"] = run.counter_delta("diagramio_collab_events_total", whole,
+                                                      lambda labels, r=result: f"result={r};" in labels + ";")
     return c
 
 
@@ -688,6 +698,13 @@ def validity(m: dict) -> list[str]:
             issues.append(f"{collab['ws_errors']:.0f} lỗi WebSocket (ERROR, phiên bị đóng, không đăng ký được)")
         if collab["gaps"] or collab["reordered"]:
             issues.append(f"dòng sự kiện hụt {collab['gaps']:.0f} version, sai thứ tự {collab['reordered']:.0f} lần")
+        # Ở server: version bị bỏ qua sau reorder-wait (sự kiện mất hoặc tới quá muộn), sự kiện bỏ vì hàng đợi đầy,
+        # publish lên Redis lỗi. Client bắt kịp qua ops?since nên dữ liệu không sai, nhưng phiên phải tải thêm
+        for key, text in (("events_missed", "version server bỏ qua sau khi chờ"),
+                          ("events_dropped", "sự kiện bỏ vì hàng đợi đầy"),
+                          ("events_remote_failed", "lần publish sự kiện lên Redis lỗi")):
+            if collab.get(key):
+                issues.append(f"{collab[key]:.0f} {text}")
         if collab["version_advance"] is None:
             issues.append("không đọc được version cuối của sơ đồ (teardown)")
         elif collab["version_advance"] != collab["ok_total"]:
@@ -1552,6 +1569,21 @@ def collab_section(runs: list[dict], configs: list[str], plt, charts_dir: Path) 
                  and m["collab"]["version_advance"] == m["collab"]["ok_total"]
                  and not m["collab"]["gaps"] and not m["collab"]["reordered"]]
     lines += [f"{len(integrity)}/{len(runs)} lần chạy đạt mọi kiểm tra toàn vẹn.", ""]
+    lines += ["Dòng sự kiện (cả lần chạy, cộng mọi phiên hoặc mọi instance, trung vị qua các lần lặp). Client: version "
+              "hụt và lần sai thứ tự k6 thấy. Server (`diagramio.collab.events`): sự kiện tới sớm phải chờ version "
+              "trước, version bị bỏ qua sau `reorder-wait`, sự kiện tới muộn hoặc trùng nên bị bỏ, sự kiện bỏ vì hàng "
+              "đợi đầy, publish lên Redis lỗi. \"–\": bản đang đo chưa có bộ đếm đó (chờ, bỏ qua, tới muộn có từ "
+              "v2.8.1).", "",
+              "| Người sửa | Cấu hình | Client: hụt / sai thứ tự | Server: chờ thứ tự | Bỏ qua sau khi chờ | "
+              "Tới muộn hoặc trùng | Hàng đợi đầy | Publish Redis lỗi |",
+              "|---|---|---|---|---|---|---|---|"]
+    for level, cfg in order:
+        ms = groups[(level, cfg)]
+        e = lambda key: fmt(spread([m["collab"][key] for m in ms]), 0)   # noqa: E731
+        lines.append(f"| {level} | {cfg} | {e('gaps')} / {e('reordered')} | {e('events_held')} | "
+                     f"{e('events_missed')} | {e('events_late')} | {e('events_dropped')} | "
+                     f"{e('events_remote_failed')} |")
+    lines.append("")
     if plt:
         lines += [f"![W4](charts/{chart_collab(plt, charts_dir, runs, configs)})", ""]
     return lines

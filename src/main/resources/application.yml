@@ -123,6 +123,7 @@ diagramio:
   collab:
     kept-batches: 500
     event-queue: 10000
+    reorder-wait: 100ms
     recheck-after: 5s
     max-subscriptions: 16
     heartbeat: 10s

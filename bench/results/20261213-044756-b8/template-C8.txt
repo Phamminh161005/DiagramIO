@@ -1,0 +1,23 @@
+# CSDL mẫu bench_template_c8: bench_template + migration của b4ba29dbe6be3079cc2785bf414fdd8a58bdf4dc
+Migrating schema "public" to version "9 - diagram ops"
+Successfully applied 1 migration to schema "public", now at version v9 (execution time 00:00.063s)
+app sẵn sàng sau 20.7 s (gồm migration)
+## kích thước trước (byte)
+diagram_contents 630087680
+diagrams 498245632
+diagram_versions 34070528
+diagram_shares 6004736
+users 663552
+flyway_schema_history 81920
+export_jobs 49152
+refresh_tokens 32768
+## kích thước sau (byte)
+diagram_contents 630087680
+diagrams 498245632
+diagram_versions 34070528
+diagram_shares 6004736
+users 663552
+flyway_schema_history 81920
+export_jobs 49152
+refresh_tokens 32768
+diagram_ops 16384

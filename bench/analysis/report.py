@@ -39,6 +39,8 @@ RESTARTS = ("kill", "rolling")   # sự cố của W7 làm một instance khởi
 VERSION_TABLES = ("diagram_versions", "diagram_contents")   # nơi lưu phiên bản (diagram_contents có từ B7)
 HISTORY_OPS = ("create", "put", "snapshot", "restore")
 HISTORY_SIZES = ("S", "M", "L")
+QA_C1_CONFLICT = 0.001        # W4 (B8): 409 ≈ 0 (dưới 0,1% số lần ghi) khi mỗi người sửa một phần tử khác nhau
+QA_C1_PROPAGATION_MS = 200.0  # W4: p95 độ trễ lan truyền tới người sửa khác
 
 # Bảng màu phân loại theo thứ tự cố định (đã kiểm tra mù màu cho 3 màu đầu), mực chữ và nền biểu đồ
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
@@ -342,6 +344,13 @@ def run_metrics(run: Run) -> dict:
         st = m["storage"]
         m.update(st_versions=st["versions"], st_contents=st["contents"], st_growth_mb=st["growth"] / 2**20,
                  st_toast_mb=st["toast_growth"] / 2**20, st_bytes_per_version=st["bytes_per_version"])
+    m["collab"] = collab_metrics(run)
+    if m["collab"]:
+        c = m["collab"]
+        m.update(w4_mode=c["config"]["mode"], w4_edits_per_s=c["edits_per_s"], w4_failed=c["failed"],
+                 w4_skipped=c["skipped"], w4_conflict_rate=c["conflict_rate"], w4_sent_per_edit=c["sent_per_edit"],
+                 w4_received_per_edit=c["received_per_edit"], w4_edit_p95=c["edit_p95"], w4_prop_p50=c["prop_p50"],
+                 w4_prop_p95=c["prop_p95"], w4_prop_p99=c["prop_p99"])
     m["history"] = history_metrics(run)
     if m["history"]:
         h = m["history"]
@@ -398,6 +407,31 @@ def history_metrics(run: Run) -> dict | None:
                 h["ops"][(op, size)] = {"count": run.value(name, "count"), "p50": run.value(name, "med"),
                                         "p95": run.value(name, "p(95)")}
     return h
+
+
+def collab_metrics(run: Run) -> dict | None:
+    """W4 (B8): lần sửa (xong, hỏng, bỏ lượt), tỉ lệ 409 trên số lần ghi, byte mỗi lần sửa, thời gian tới khi server
+    xác nhận, độ trễ lan truyền tới người sửa khác, và các kiểm tra toàn vẹn (version tăng đúng bằng số lần sửa xong,
+    dòng sự kiện không hụt, không sai thứ tự)."""
+    cfg = run.config.get("collab")
+    if not cfg:
+        return None
+    count = lambda name: run.value(name, "count", 0) or 0   # noqa: E731
+    c = {"config": cfg, "editors": int(num(run.config.get("vus")))}
+    for outcome in ("ok", "failed", "skipped"):
+        c[outcome] = count(f"collab_edits{{phase:measure,outcome:{outcome}}}")
+    c["edits_per_s"] = c["ok"] / run.measure if run.measure else None
+    c["conflict_rate"] = run.value("collab_conflict{phase:measure}", "rate")
+    for key, metric in (("sent_per_edit", "collab_sent_bytes"), ("received_per_edit", "collab_received_bytes")):
+        c[key] = count(f"{metric}{{phase:measure}}") / c["ok"] if c["ok"] else None
+    d, p = "collab_edit_duration{phase:measure}", "collab_propagation{phase:measure}"
+    c.update(edit_p50=run.value(d, "med"), edit_p95=run.value(d, "p(95)"), prop_p50=run.value(p, "med"),
+             prop_p95=run.value(p, "p(95)"), prop_p99=run.value(p, "p(99)"), prop_samples=run.value(p, "count", 0))
+    c.update(gaps=count("collab_gaps"), reordered=count("collab_reordered"), ws_errors=count("collab_ws_errors"),
+             ok_total=count("collab_edits{outcome:ok}"), version_advance=run.value("collab_version_advance", "value"))
+    c["qa_c1"] = (None if c["conflict_rate"] is None or c["prop_p95"] is None
+                  else c["conflict_rate"] < QA_C1_CONFLICT and c["prop_p95"] <= QA_C1_PROPAGATION_MS)
+    return c
 
 
 def event_windows(run: Run, at: float, duration: float, slot: int) -> dict:
@@ -599,7 +633,9 @@ def validity(m: dict) -> list[str]:
     # W7 (sự cố), W5 (bão đăng nhập) và W6 (đợt xuất): quá tải, lỗi, iteration bị bỏ trong lúc có sự cố là kết quả của
     # phép đo (mục riêng của báo cáo), không phải lỗi bộ đo
     restarted = m.get("incident") in RESTARTS
-    disturbed = bool(m.get("incident")) or bool(m.get("storm")) or bool(m.get("exports"))
+    # W4 (put): 409 là kết quả của phép đo (mục riêng), không phải lỗi; lỗi thật của W4 kiểm tra riêng ở dưới
+    disturbed = (bool(m.get("incident")) or bool(m.get("storm")) or bool(m.get("exports"))
+                 or bool(m.get("collab")))
     overloaded = (m["mode"] == "fixed" and not disturbed and m.get("rps") and m["target"]
                   and m["rps"] < SLO_ACHIEVED * m["target"])
     if overloaded:
@@ -641,6 +677,24 @@ def validity(m: dict) -> list[str]:
     missing = exports["config"]["count"] - exports["kinds"]["request"]["count"] if exports else 0
     if missing > 0:
         issues.append(f"{missing:.0f} yêu cầu xuất không gửi được (thiếu VU)")
+    collab = m.get("collab")
+    if collab:
+        if collab["failed"]:
+            issues.append(f"{collab['failed']:.0f} lần sửa hỏng trong pha đo (lỗi ngoài 409, hoặc PUT hết "
+                          f"{collab['config']['maxRetries']} lần thử lại; xem k6.log)")
+        if collab["skipped"]:
+            issues.append(f"{collab['skipped']:.0f} lượt sửa bị bỏ vì lần sửa trước của cùng người chưa xong")
+        if collab["ws_errors"]:
+            issues.append(f"{collab['ws_errors']:.0f} lỗi WebSocket (ERROR, phiên bị đóng, không đăng ký được)")
+        if collab["gaps"] or collab["reordered"]:
+            issues.append(f"dòng sự kiện hụt {collab['gaps']:.0f} version, sai thứ tự {collab['reordered']:.0f} lần")
+        if collab["version_advance"] is None:
+            issues.append("không đọc được version cuối của sơ đồ (teardown)")
+        elif collab["version_advance"] != collab["ok_total"]:
+            # Mỗi lần sửa xong tăng đúng một version: lệch nghĩa là mất hoặc ghi trùng (hay một request bị k6 bỏ
+            # chờ mà server vẫn ghi)
+            issues.append(f"version tăng {collab['version_advance']:.0f} nhưng có {collab['ok_total']:.0f} lần sửa "
+                          "xong")
     # WH: dung lượng chỉ so được khi mọi cấu hình làm đúng cùng một việc (mọi sơ đồ đi hết lịch sử)
     history = m.get("history")
     if history:
@@ -1402,6 +1456,107 @@ def storage_section(session: Path, runs: list[dict], configs: list[str], plt, ch
     return lines
 
 
+# ----------------------------------------------------------------------------- cộng tác (W4, B8)
+
+def chart_collab(plt, out: Path, runs: list[dict], configs: list[str]) -> str:
+    shown = [c for c in configs if any(m["config"] == c for m in runs)]
+    levels = sorted({m["level"] for m in runs}, key=level_key)
+    fig, axes = plt.subplots(1, 2, figsize=(max(9.0, 2.2 * len(shown) * len(levels) / 2 + 5), 4.2))
+    width = 0.8 / max(1, len(shown))
+    panels = ((axes[0], lambda c: c["prop_p95"], "Lan truyền p95 (ms, thang log)", True),
+              (axes[1], lambda c: None if c["conflict_rate"] is None else 100 * c["conflict_rate"],
+               "409 (% số lần ghi)", False))
+    for ax, value, label, log in panels:
+        for k, cfg in enumerate(shown):
+            heights = []
+            for level in levels:
+                s = spread([value(m["collab"]) for m in runs if m["config"] == cfg and m["level"] == level])
+                heights.append(s[0] if s else 0)
+            xs = [x + (k - (len(shown) - 1) / 2) * width for x in range(len(levels))]
+            ax.bar(xs, heights, width=width * 0.9, color=SERIES[k % len(SERIES)], edgecolor=SURFACE, label=cfg)
+            for x, h in zip(xs, heights):
+                ax.annotate(f"{h:.0f}" if h >= 10 or log else f"{h:.1f}", (x, h), textcoords="offset points",
+                            xytext=(0, 3), ha="center", color=INK_2, fontsize=8)
+        ax.set_xticks(range(len(levels)))
+        ax.set_xticklabels([f"{lv} người sửa" for lv in levels])
+        ax.grid(axis="x", visible=False)
+        ax.set_ylabel(label)
+        if log:
+            ax.set_yscale("log")
+            ax.axhline(QA_C1_PROPAGATION_MS, color=MUTED, linestyle="--", linewidth=1)
+            ax.text(0.99, QA_C1_PROPAGATION_MS, f"QA-C1 {QA_C1_PROPAGATION_MS:.0f} ms", color=MUTED, fontsize=8,
+                    ha="right", va="bottom", transform=ax.get_yaxis_transform())
+    axes[0].set_title("W4: lan truyền tới người sửa khác", loc="left")
+    axes[1].set_title("W4: ghi bị 409", loc="left")
+    axes[1].legend(loc="upper right")
+    name = "collab_w4.png"
+    fig.tight_layout()
+    fig.savefig(out / name, dpi=130)
+    plt.close(fig)
+    return name
+
+
+def collab_section(runs: list[dict], configs: list[str], plt, charts_dir: Path) -> list[str]:
+    cfg0 = runs[0]["collab"]["config"]
+    lines = ["## Cộng tác (W4, B8)", "",
+             f"Mỗi người sửa một node riêng của cùng một sơ đồ cỡ {cfg0['size']}, trung bình {cfg0['interval']} ms một "
+             f"lần (±{100 * cfg0['jitter']:.0f}%, lịch sửa có seed {cfg0['seed']}, như nhau ở mọi cấu hình), mọi "
+             "người dùng chung một link quyền sửa. **put** (cách trước B8): đọc sơ đồ mới nhất, đổi node của mình, PUT "
+             f"cả sơ đồ kèm version, 409 thì đọc lại và thử lại (tối đa {cfg0['maxRetries']} lần); người khác thấy "
+             "thay đổi ở lần đọc kế tiếp của họ. **patch** (B8): một thao tác `node.update` qua `PATCH "
+             "/diagrams/{id}/content`, thay đổi của người khác tới qua WebSocket STOMP (`/topic/diagrams/{id}`). "
+             "Mỗi người có tối đa một lần sửa đang chạy: tới lượt mà lần trước chưa xong thì lượt đó bị bỏ.", "",
+             "Byte mỗi lần sửa: body client gửi để ghi (gồm lần thử lại) và body mọi client nhận để theo kịp (GET, "
+             "response của lần ghi, tin WebSocket gửi tới mọi người theo dõi), chia cho số lần sửa xong. Xác nhận: từ "
+             "lúc sửa tới khi server trả lời đã ghi (put: gồm GET và lần thử lại). Lan truyền: từ lúc sửa tới lúc "
+             "một người khác thấy giá trị mới, mỗi cặp (lần sửa, người nhận) một mẫu. "
+             f"QA-C1: 409 dưới {100 * QA_C1_CONFLICT:.1f}% số lần ghi và lan truyền p95 ≤ {QA_C1_PROPAGATION_MS:.0f} ms. "
+             "Trung vị (min–max) qua các lần lặp.", "",
+             "| Người sửa | Cấu hình | Cách sửa | Instance | Sửa xong/giây | 409 (% lần ghi) | Byte gửi / nhận mỗi "
+             "lần sửa | Xác nhận p50 / p95 (ms) | Lan truyền p50 / p95 / p99 (ms) | QA-C1 |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
+    groups = defaultdict(list)
+    for m in runs:
+        groups[(m["level"], m["config"])].append(m)
+    order = sorted(groups, key=lambda k: (level_key(k[0]), configs.index(k[1])))
+    for level, cfg in order:
+        ms = groups[(level, cfg)]
+        c = lambda key: spread([m["collab"][key] for m in ms])   # noqa: E731
+        conflict = c("conflict_rate")
+        verdicts = [m["collab"]["qa_c1"] for m in ms]
+        verdict = ("–" if None in verdicts else "đạt" if all(verdicts)
+                   else "không đạt" if not any(verdicts) else f"đạt {sum(verdicts)}/{len(verdicts)} lần")
+        # Byte với lần sửa nhỏ (một thao tác), KB với lần sửa gửi cả sơ đồ
+        size = lambda stat: ("–" if stat is None else fmt(stat, 0, " B") if stat[0] < 10 * 1024   # noqa: E731
+                             else fmt(tuple(v / 1024 for v in stat), 1, " KB"))
+        lines.append(f"| {level} | {cfg} | {ms[0]['collab']['config']['mode']} | {ms[0].get('instances') or 1} | "
+                     f"{fmt(c('edits_per_s'))} | "
+                     f"{'–' if conflict is None else fmt(tuple(100 * v for v in conflict), 1, '%')} | "
+                     f"{size(c('sent_per_edit'))} / {size(c('received_per_edit'))} | "
+                     f"{fmt(c('edit_p50'), 0)} / {fmt(c('edit_p95'), 0)} | {fmt(c('prop_p50'), 0)} / "
+                     f"{fmt(c('prop_p95'), 0)} / {fmt(c('prop_p99'), 0)} | {verdict} |")
+    lines += ["", "Phía server ở cùng các lần chạy (trung vị qua các lần lặp; CPU app là tổng các instance):", "",
+              "| Người sửa | Cấu hình | CPU app | CPU PostgreSQL | CPU Redis | CPU Nginx | CPU k6 | SQL/request | "
+              "Transaction CSDL/request | Kết nối CSDL đang dùng | GC (ms/giây) |",
+              "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for level, cfg in order:
+        ms = groups[(level, cfg)]
+        g = lambda key: spread([m.get(key) for m in ms])   # noqa: E731
+        lines.append(f"| {level} | {cfg} | {fmt(g('cpu_app'), 2)} | {fmt(g('cpu_db'), 2)} | {fmt(g('cpu_cache'), 2)} | "
+                     f"{fmt(g('cpu_lb'), 2)} | {fmt(g('cpu_loadgen'), 2)} | {fmt(g('sql_per_req'), 2)} | "
+                     f"{fmt(g('commits_per_req'), 2)} | {fmt(g('hikari_active'))} | {fmt(g('gc_ms_per_s'), 2)} |")
+    lines += ["", "Toàn vẹn (cả lần chạy, mọi lần lặp): version của sơ đồ tăng đúng bằng số lần sửa xong, dòng sự "
+              "kiện của mỗi phiên không hụt version và không sai thứ tự; lần chạy lệch được ghi ở phần kiểm tra tính "
+              "hợp lệ.", ""]
+    integrity = [m for m in runs if m["collab"]["version_advance"] is not None
+                 and m["collab"]["version_advance"] == m["collab"]["ok_total"]
+                 and not m["collab"]["gaps"] and not m["collab"]["reordered"]]
+    lines += [f"{len(integrity)}/{len(runs)} lần chạy đạt mọi kiểm tra toàn vẹn.", ""]
+    if plt:
+        lines += [f"![W4](charts/{chart_collab(plt, charts_dir, runs, configs)})", ""]
+    return lines
+
+
 # ----------------------------------------------------------------------------- báo cáo
 
 def env_summary(session: Path) -> list[str]:
@@ -1621,6 +1776,10 @@ def write_report(session: Path, metrics: list[dict]) -> Path:
     if export_runs:
         lines += export_section(export_runs, configs, plt, charts_dir)
 
+    collab_runs = [m for m in usable if m.get("collab")]
+    if collab_runs:
+        lines += collab_section(collab_runs, configs, plt, charts_dir)
+
     storage_runs = [m for m in usable if m.get("storage")]
     if storage_runs:
         lines += storage_section(session, storage_runs, configs, plt, charts_dir)
@@ -1673,7 +1832,9 @@ def write_summary_csv(session: Path, metrics: list[dict]) -> Path:
               "w6_requested", "w6_duration_p50", "w6_duration_p95", "w6_duration_max", "w6_queued_max", "w6_render_p50",
               "w6_retried_jobs", "w6_jobs_per_min", "w6_cpu_worker", "w6_tomcat_busy_max",
               "st_versions", "st_contents", "st_growth_mb", "st_toast_mb", "st_bytes_per_version",
-              "wh_diagrams", "wh_failed", "wh_versions", "wh_backups", "wh_duration_s"]
+              "wh_diagrams", "wh_failed", "wh_versions", "wh_backups", "wh_duration_s",
+              "w4_mode", "w4_edits_per_s", "w4_failed", "w4_skipped", "w4_conflict_rate", "w4_sent_per_edit",
+              "w4_received_per_edit", "w4_edit_p95", "w4_prop_p50", "w4_prop_p95", "w4_prop_p99"]
     path = session / "summary.csv"
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")

@@ -31,12 +31,8 @@ function countStatus(status) {
   }
 }
 
-/**
- * Một request. route là mẫu đường dẫn không chứa id (ví dụ "/diagrams/<id>") để k6 gom số liệu theo endpoint
- * thay vì theo từng URL. Body chỉ được đọc khi readBody = true (mặc định k6 bỏ body để đỡ CPU). tags là tag thêm
- * cho request, ví dụ cỡ sơ đồ.
- */
-export function call(method, route, path, { op, body = null, token = null, shareToken = null, ifNoneMatch = null,
+/** Tag, header và tham số của một request (dùng chung cho call và callAsync). */
+function prepare(method, route, { op, body = null, token = null, shareToken = null, ifNoneMatch = null,
   readBody = false, client = null, tags: extraTags = null } = {}) {
   const tags = phaseTags();
   tags.op = op;
@@ -64,11 +60,36 @@ export function call(method, route, path, { op, body = null, token = null, share
   if (readBody) {
     params.responseType = 'text';
   }
-  const res = http.request(method, `${API}${path}`, body, params);
-  if (tags.phase === 'measure') {
+  return params;
+}
+
+/**
+ * Một request. route là mẫu đường dẫn không chứa id (ví dụ "/diagrams/<id>") để k6 gom số liệu theo endpoint
+ * thay vì theo từng URL. Body chỉ được đọc khi readBody = true (mặc định k6 bỏ body để đỡ CPU). tags là tag thêm
+ * cho request, ví dụ cỡ sơ đồ.
+ */
+export function call(method, route, path, options = {}) {
+  const params = prepare(method, route, options);
+  const res = http.request(method, `${API}${path}`, options.body === undefined ? null : options.body, params);
+  if (params.tags.phase === 'measure') {
     countStatus(res.status);
   }
   return res;
+}
+
+/**
+ * Như call nhưng không chặn VU: trả Promise của response. Dùng khi VU còn phải nhận tin trên WebSocket trong lúc
+ * request đang chạy (W4, collab.js): request đồng bộ giữ cả vòng sự kiện của VU lại.
+ */
+export function callAsync(method, route, path, options = {}) {
+  const params = prepare(method, route, options);
+  return http.asyncRequest(method, `${API}${path}`, options.body === undefined ? null : options.body, params)
+    .then((res) => {
+      if (params.tags.phase === 'measure') {
+        countStatus(res.status);
+      }
+      return res;
+    });
 }
 
 /** Số giây server bảo chờ trước khi thử lại (429, 503 của B5), ít nhất 1. */

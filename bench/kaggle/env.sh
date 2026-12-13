@@ -290,6 +290,8 @@ lb_config() {
 # Sinh bởi bench/kaggle/env.sh (lb_config) cho lần chạy này
 user root;
 worker_processes 2;
+# Như deploy/nginx/nginx.conf: phiên WebSocket (B8) không giữ worker cũ quá 10 giây sau khi nạp lại (W7)
+worker_shutdown_timeout 10s;
 worker_rlimit_nofile 65536;
 pid $dir/nginx.pid;
 error_log $dir/nginx_error.log warn;

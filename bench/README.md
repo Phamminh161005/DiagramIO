@@ -17,12 +17,13 @@ bench/
 │   ├── app-bench.yml          cấu hình thêm cho app khi đo (B5: địa chỉ client giả lập, giới hạn theo địa chỉ cao;
 │   │                          B6: giới hạn số job xuất đang chờ cao)
 │   ├── explain.sh             EXPLAIN (ANALYZE, BUFFERS) các truy vấn danh sách, tìm kiếm, link, lịch sử
-│   └── run_matrix.sh          chạy cả một ma trận đo (b12, b3, b4, b4r, b5, b6, b6r, b7, tune, m0, quick) rồi tổng hợp
+│   └── run_matrix.sh          chạy cả một ma trận đo (b12, b3, b4, b4r, b5, b6, b6r, b7, b8, tune, m0, quick) rồi tổng hợp
 │                              báo cáo
 ├── seed/gen.py                sinh dữ liệu xác định theo seed (CSV cho COPY, fixture cho k6)
 ├── k6/                        kịch bản tải: w1.js (chuỗi của pha 1), w2.js (hỗn hợp đọc/ghi; W3 = W2 sơ đồ lớn;
 │                              W5 = W2 cộng bão đăng nhập của lib/storm.js; W6 = W2 cộng đợt xuất của lib/exports.js),
-│                              history.js (WH: sinh lịch sử phiên bản cho B7)
+│                              history.js (WH: sinh lịch sử phiên bản cho B7), collab.js (W4: nhiều người cùng sửa
+│                              một sơ đồ, PUT cả sơ đồ hoặc PATCH thao tác cộng WebSocket STOMP, cho B8)
 ├── collect/                   thu số liệu phía server: CPU theo tiến trình, Prometheus của app, thống kê PostgreSQL
 ├── analysis/                  report.py: gộp một phiên thành report.md, summary.csv, biểu đồ; nginx_timeline.py:
 │                              dòng thời gian từng giây từ log truy cập của Nginx (W7)
@@ -49,11 +50,12 @@ Số câu SQL mỗi request không phụ thuộc phần cứng nên được đo
    - `b6`: xuất sơ đồ (B6): một instance sau Nginx, C6s (vẽ ngay trong request) so với C6 (hàng đợi, 1 worker) và C6w2 (2 worker); W6 (W2 400 req/s cộng 30 yêu cầu xuất PNG sơ đồ lớn rải trong 10 giây từ giây 60 của pha đo) ở cả ba, W6k (giết worker 1 giữa đợt xuất) ở C6w2; khoảng 1,5 giờ với `REPS=2`;
    - `b6r`: đo lại B6 với worker hạ ưu tiên bằng SCHED_IDLE thay vì `nice 10` (phiên `b6`: p95 của API trong đợt xuất vẫn tăng 64% với 1 worker): C6 (1 worker `nice 10`, mốc trong cùng phiên), C6i (1 worker SCHED_IDLE), C6w2i (2 worker SCHED_IDLE); W6 như `b6`; khoảng 1 giờ với `REPS=2`;
    - `b7`: lưu phiên bản theo nội dung (B7): C6 (`v2.6.1`, mỗi phiên bản một bản sao `data`) so với C7 (khử trùng lặp theo hash, nén pglz như trước) và C7z (như C7, CSDL nén giá trị mới bằng LZ4); WH (1.000 sơ đồ × 50 vòng sửa 2% rồi lưu, khôi phục sau mỗi 5 vòng: dung lượng của QA-ST1) và W3 20 req/s ở cả ba, W2 400 req/s ở C6, C7; CSDL mẫu của C7, C7z chạy migration V7 một lần (`template-C7.txt`); khoảng 2,5 giờ với `REPS=2`;
+   - `b8`: cộng tác theo thao tác (B8): W4 với 20 và 50 người cùng sửa một sơ đồ cỡ M; C7 (`v2.7.1`, cách trước B8: đọc rồi PUT cả sơ đồ, 409 thì thử lại) so với C8 (PATCH một thao tác, thay đổi của người khác qua WebSocket STOMP) và C8x3 (như C8 qua 3 instance sau Nginx, sự kiện đi qua Redis pub/sub); W2 400 req/s ở C7, C8; CSDL mẫu của C8 chạy migration V9 (`diagram_ops`) một lần; khoảng 2 giờ với `REPS=2`;
    - `tune`: tinh chỉnh runtime của B1 (pool Hikari 20, virtual threads), khoảng 1,5 giờ;
    - `m0`: chỉ C0, khoảng 3,5 giờ.
 5. Khi xong, tải `results.tgz` trong tab **Output**, giải nén vào `bench/results/` của repo, rồi commit các file tóm tắt (mục 5).
 
-Nên chạy `quick` trước (khoảng 30 phút: cây làm việc ở ba chế độ cache `none`, `local`, `two-level`, hai instance sau Nginx với cả hai kiểu sự cố của W7, một instance với giới hạn thật của B5 cho W5, xuất sơ đồ của B6 qua hàng đợi với 2 worker (W6, W6k) và trong request (W6), một lịch sử phiên bản nhỏ của B7 (WH), kèm EXPLAIN) để chắc môi trường ổn, rồi mới chạy ma trận thật. Mỗi phiên tự ghi `env.txt` (CPU, cgroup, phiên bản phần mềm) vì máy Kaggle có thể khác nhau giữa các phiên; so sánh hai cấu hình thì chạy chúng trong **cùng một phiên** (run_matrix.sh tự xen kẽ).
+Nên chạy `quick` trước (khoảng 30 phút: cây làm việc ở ba chế độ cache `none`, `local`, `two-level`, hai instance sau Nginx với cả hai kiểu sự cố của W7, một instance với giới hạn thật của B5 cho W5, xuất sơ đồ của B6 qua hàng đợi với 2 worker (W6, W6k) và trong request (W6), một lịch sử phiên bản nhỏ của B7 (WH), W4 của B8 ở cả hai cách (PUT ở C3, PATCH qua hai instance ở C4x2), kèm EXPLAIN) để chắc môi trường ổn, rồi mới chạy ma trận thật. Mỗi phiên tự ghi `env.txt` (CPU, cgroup, phiên bản phần mềm) vì máy Kaggle có thể khác nhau giữa các phiên; so sánh hai cấu hình thì chạy chúng trong **cùng một phiên** (run_matrix.sh tự xen kẽ).
 
 ## 2. Chạy thử trên máy (Docker)
 
@@ -80,6 +82,7 @@ docker cp diagramio-bench:/tmp/results ./bench-results-local    # xem report.md 
 | W1 | Chuỗi 6 request của pha 1: tạo sơ đồ, sửa, lưu phiên bản, khôi phục, tạo link, mở link | Đóng: 10, 50, 100 VU không nghỉ, như pha 1 |
 | W2 | Hỗn hợp 85% đọc / 15% ghi trên dữ liệu 50.000 sơ đồ, sơ đồ "nóng" theo phân bố Zipf | Mở: tốc độ đến cố định 200, 500, 800 req/s; và tăng dần từng bậc để tìm sức chứa |
 | W3 | W2 chỉ trên sơ đồ 500 KB - 1,5 MB | Mở: 20, 50 req/s; và tìm sức chứa |
+| W4 | `level` người cùng sửa một sơ đồ cỡ `COLLAB_SIZE` (M, khoảng 50 KB, 123 node), mỗi người một node, trung bình `COLLAB_INTERVAL` ms một lần (1000, ±`COLLAB_JITTER` = 50%, lịch có seed `COLLAB_SEED`), chung một link quyền sửa. `COLLAB_MODE=put`: đọc sơ đồ mới nhất, PUT cả sơ đồ, 409 thì đọc lại và thử lại; `patch`: một thao tác qua `PATCH /diagrams/{id}/content`, thay đổi của người khác tới qua WebSocket STOMP. Mỗi người tối đa một lần sửa đang chạy (tới lượt mà lần trước chưa xong thì bỏ lượt) | Đóng: 20, 50 người sửa (mỗi người một VU suốt lần chạy) |
 | W5 | W2 cộng một cơn bão đăng nhập `STORM_RATE` lần/giây (mặc định 100) trong `STORM_DURATION` giây (60) từ giây `STORM_AT` (60) của pha đo; ba loại client (dưới bảng) | Mở: W2 400 req/s, bão 100 lần/giây |
 | W6 | W2 cộng `EXPORT_COUNT` yêu cầu xuất (mặc định 30) `EXPORT_FORMAT` (PNG) các sơ đồ cỡ `EXPORT_SIZE` (L: 0,5-1,5 MB) rải đều trong `EXPORT_SPREAD` giây (10) từ giây `EXPORT_AT` (60) của pha đo; W6k: như W6, giết worker 1 bằng `kill -9` 5 giây sau khi đợt xuất bắt đầu | Mở: W2 400 req/s |
 | W7 | W2 qua 3 instance sau Nginx; `kill -9` instance 1 ở giây 60 của pha đo, bật lại ở giây 120 | Mở: 400 req/s |
@@ -147,6 +150,8 @@ Biến môi trường hay dùng (đầy đủ trong `kaggle/env.sh`, `k6/lib/con
 | `EXPORT_COUNT`, `EXPORT_AT`, `EXPORT_SPREAD`, `EXPORT_WINDOW` | 30, 60, 10, 60 | W6: số yêu cầu xuất, giây bắt đầu trong pha đo, số giây rải các yêu cầu, độ dài cửa sổ "trong đợt xuất" |
 | `EXPORT_FORMAT`, `EXPORT_SIZE`, `EXPORT_TIMEOUT` | `png`, `L`, 150 | W6: định dạng, cỡ sơ đồ được xuất, giây tối đa cho một yêu cầu xuất |
 | `HISTORY_DIAGRAMS`, `HISTORY_ROUNDS`, `HISTORY_RESTORE_EVERY`, `HISTORY_EDIT`, `HISTORY_SEED`, `HISTORY_MAX_DURATION` | 1000, 50, 5, 0.02, 20261207, `3h` | WH: số sơ đồ, số vòng sửa rồi lưu mỗi sơ đồ, khôi phục sau mỗi bao nhiêu vòng (0: không), tỉ lệ node sửa mỗi vòng, seed, thời gian tối đa |
+| `COLLAB_MODE`, `COLLAB_SIZE`, `COLLAB_INTERVAL`, `COLLAB_JITTER`, `COLLAB_SEED` | `patch`, `M`, 1000, 0.5, 20261212 | W4: cách sửa (`put` với cấu hình trước B8), cỡ sơ đồ, khoảng trung bình giữa hai lần sửa của một người (ms), độ lệch ngẫu nhiên của khoảng đó, seed của lịch sửa |
+| `COLLAB_MAX_RETRIES`, `COLLAB_HEARTBEAT` | 10, 10000 | W4: số lần thử lại sau 409 (put), heartbeat STOMP client đề nghị (ms, patch) |
 | `WORKER_SCHED`, `WORKER_NICE`, `WORKER_THREADS`, `WORKER_JVM_OPTS` | `nice`, 10, 1, `-Xms512m -Xmx1g -XX:+UseG1GC` | worker xuất sơ đồ: cách hạ ưu tiên (`nice` hoặc `idle`), mức nice, số luồng vẽ, cờ JVM |
 | `SCALE` | 1.0 | quy mô dữ liệu (1.0 = 2.000 user, 50.000 sơ đồ, ~150.000 phiên bản) |
 | `SUT_CPUS`, `LOADGEN_CPUS` | 3 CPU đầu, CPU thứ 4 | bố trí CPU |
@@ -172,13 +177,13 @@ Mỗi lần chạy có một thư mục `<cấu hình>_<kịch bản>_<mô hình
 | `export_jobs.csv` | chỉ W6, W6k bản bất đồng bộ: từng job xuất (định dạng, trạng thái, số lần thử, cỡ nội dung và file, thời gian chờ trong hàng đợi, thời gian vẽ, tổng) theo đồng hồ của CSDL |
 | `worker-<i>.log`, `gc-worker-<i>.log` | chỉ khi có worker: log và GC của từng worker |
 
-Với W5, `k6-summary.json` có thêm p95 của W2 theo cửa sổ (trước, trong, sau bão) và theo ô 10 giây, số lần đăng nhập của cơn bão theo loại và kết quả (200, 401, 429, 503, lỗi). Với W6: p95 của W2 theo cửa sổ và ô 10 giây như W5, `export_duration` (p50, p95, max), số yêu cầu xuất theo kết quả (có file, lỗi, 429, quá giờ), độ trễ và số request của đợt xuất theo loại. Với WH: số sơ đồ xong và dừng giữa chừng, số phiên bản lưu và sao lưu khi khôi phục, byte data gửi lên, độ trễ theo thao tác và cỡ sơ đồ, lúc lần lặp cuối xong.
+Với W5, `k6-summary.json` có thêm p95 của W2 theo cửa sổ (trước, trong, sau bão) và theo ô 10 giây, số lần đăng nhập của cơn bão theo loại và kết quả (200, 401, 429, 503, lỗi). Với W6: p95 của W2 theo cửa sổ và ô 10 giây như W5, `export_duration` (p50, p95, max), số yêu cầu xuất theo kết quả (có file, lỗi, 429, quá giờ), độ trễ và số request của đợt xuất theo loại. Với WH: số sơ đồ xong và dừng giữa chừng, số phiên bản lưu và sao lưu khi khôi phục, byte data gửi lên, độ trễ theo thao tác và cỡ sơ đồ, lúc lần lặp cuối xong. Với W4: số lần sửa theo kết quả (xong, hỏng, bỏ lượt), tỉ lệ 409 trên số lần ghi, byte body gửi và nhận, `collab_edit_duration` (từ lúc sửa tới khi server xác nhận), `collab_propagation` (từ lúc sửa tới lúc một người khác thấy, mỗi cặp lần sửa và người nhận một mẫu), version bị hụt hay sai thứ tự trong dòng sự kiện, lỗi WebSocket, và số version sơ đồ tăng thêm (teardown) để so với số lần sửa xong.
 
 Ở mức phiên, ma trận có `MIGRATE_TEMPLATES=1` ghi `template-<cấu hình>.txt`: dòng Flyway (migration nào, mất bao lâu), thời gian app khởi động gồm cả migration, kích thước từng bảng trước và sau.
 
 Ở mức phiên còn có `explain-<cấu hình>.txt` (kế hoạch đầy đủ) và `explain-<cấu hình>.tsv` (tóm tắt) khi ma trận có EXPLAIN.
 
-`report.py` gộp chúng thành `report.md` (bảng, biểu đồ, kiểm tra tính hợp lệ, tỉ lệ trúng cache, tỉ lệ 304, bảng EXPLAIN; với W7: lỗi trong cửa sổ sự cố, thời gian hồi phục, p99 trước, trong và sau sự cố, biểu đồ dòng thời gian; với W5: p95 của W2 trước, trong, sau bão và QA-R1, kết quả từng loại đăng nhập, số lần sai được kiểm tra mỗi tài khoản bị dò, phép băm chạy cùng lúc, biểu đồ p95 theo thời gian; với W6: p95 của W2 trước, trong, sau đợt xuất và QA-P4, thời gian tới khi có file, thời gian chờ hàng đợi và thời gian vẽ, job thử lại, số job mỗi phút, CPU worker, luồng Tomcat bận, biểu đồ p95 theo thời gian; với mọi lần chạy có lưu phiên bản: dung lượng tăng thêm của `diagram_versions` và `diagram_contents`, byte cho mỗi phiên bản so với cấu hình đầu và QA-ST1, và với WH độ trễ theo thao tác và cỡ sơ đồ, migration của CSDL mẫu) và `summary.csv` (một dòng mỗi lần chạy).
+`report.py` gộp chúng thành `report.md` (bảng, biểu đồ, kiểm tra tính hợp lệ, tỉ lệ trúng cache, tỉ lệ 304, bảng EXPLAIN; với W7: lỗi trong cửa sổ sự cố, thời gian hồi phục, p99 trước, trong và sau sự cố, biểu đồ dòng thời gian; với W5: p95 của W2 trước, trong, sau bão và QA-R1, kết quả từng loại đăng nhập, số lần sai được kiểm tra mỗi tài khoản bị dò, phép băm chạy cùng lúc, biểu đồ p95 theo thời gian; với W6: p95 của W2 trước, trong, sau đợt xuất và QA-P4, thời gian tới khi có file, thời gian chờ hàng đợi và thời gian vẽ, job thử lại, số job mỗi phút, CPU worker, luồng Tomcat bận, biểu đồ p95 theo thời gian; với mọi lần chạy có lưu phiên bản: dung lượng tăng thêm của `diagram_versions` và `diagram_contents`, byte cho mỗi phiên bản so với cấu hình đầu và QA-ST1, và với WH độ trễ theo thao tác và cỡ sơ đồ, migration của CSDL mẫu; với W4: số lần sửa xong mỗi giây, tỉ lệ 409, byte gửi và nhận mỗi lần sửa, thời gian xác nhận, độ trễ lan truyền và QA-C1, CPU từng thành phần, kiểm tra toàn vẹn, biểu đồ) và `summary.csv` (một dòng mỗi lần chạy).
 
 ## 5. Lưu kết quả vào repo
 

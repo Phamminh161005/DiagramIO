@@ -19,28 +19,25 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * do SecurityConfig quyết định. Nhờ vậy endpoint công khai vẫn chạy và filter khác (X-Share-Token)
  * có thể gắn thêm mà không phải sửa filter này.
  *
+ * <p>Token được kiểm bởi {@link CallerAuthenticator}, cùng chỗ với phiên WebSocket (B8).
+ *
  * <p>Không đánh dấu @Component để Spring Boot không đăng ký nó lần thứ hai ngoài chuỗi security;
  * filter được tạo trong SecurityConfig.
  */
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
-    private static final String BEARER_PREFIX = "Bearer ";
+    private final CallerAuthenticator authenticator;
 
-    private final JwtTokenProvider jwtTokenProvider;
-
-    public JwtAuthenticationFilter(JwtTokenProvider jwtTokenProvider) {
-        this.jwtTokenProvider = jwtTokenProvider;
+    public JwtAuthenticationFilter(CallerAuthenticator authenticator) {
+        this.authenticator = authenticator;
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-        if (header != null && header.startsWith(BEARER_PREFIX)) {
-            jwtTokenProvider.parseUserId(header.substring(BEARER_PREFIX.length()).trim())
-                    .ifPresent(userId -> SecurityContextHolder.getContext().setAuthentication(
-                            new UsernamePasswordAuthenticationToken(Caller.user(userId), null, List.of())));
-        }
+        authenticator.user(request.getHeader(HttpHeaders.AUTHORIZATION))
+                .ifPresent(token -> SecurityContextHolder.getContext().setAuthentication(
+                        new UsernamePasswordAuthenticationToken(Caller.user(token.userId()), null, List.of())));
         chain.doFilter(request, response);
     }
 }

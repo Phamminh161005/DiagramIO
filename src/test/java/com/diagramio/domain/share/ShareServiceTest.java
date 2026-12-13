@@ -2,6 +2,7 @@ package com.diagramio.domain.share;
 
 import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.access.ShareRole;
+import com.diagramio.domain.collab.DiagramEvent;
 import com.diagramio.domain.exception.ForbiddenException;
 import com.diagramio.domain.exception.NotFoundException;
 import com.diagramio.domain.diagram.Diagram;
@@ -18,6 +19,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -213,6 +215,38 @@ class ShareServiceTest {
                 Caller.shareToken(diagramId, ShareRole.EDIT)))
                 .isInstanceOf(ForbiddenException.class);
         verify(shareRepository, never()).deleteByIdAndDiagramId(any(), any());
+    }
+
+    @Test
+    @DisplayName("Thu hồi và đổi quyền link phát sự kiện quyền đã đổi (B8), sau khi đã ghi")
+    void revokeAndRoleChangePublishAccessChanged() {
+        List<DiagramEvent> events = new ArrayList<>();
+        ShareService publishing = new ShareService(shareRepository, diagramRepository, events::add);
+        UUID shareId = UUID.randomUUID();
+        stubOwnerInfo();
+        when(shareRepository.updateRole(shareId, diagramId, ShareRole.VIEW)).thenReturn(
+                Optional.of(new DiagramShare(shareId, diagramId, "token123", ShareRole.VIEW, Instant.now())));
+        when(shareRepository.deleteByIdAndDiagramId(shareId, diagramId)).thenReturn(
+                Optional.of(new DiagramShare(shareId, diagramId, "token123", ShareRole.VIEW, Instant.now())));
+
+        publishing.updateShareRole(diagramId, shareId, ShareRole.VIEW, Caller.user(ownerId));
+        publishing.revokeShare(diagramId, shareId, Caller.user(ownerId));
+
+        assertThat(events).containsExactly(new DiagramEvent.AccessChanged(diagramId),
+                new DiagramEvent.AccessChanged(diagramId));
+    }
+
+    @Test
+    @DisplayName("Thu hồi link không có thì không phát sự kiện")
+    void failedRevokePublishesNothing() {
+        List<DiagramEvent> events = new ArrayList<>();
+        ShareService publishing = new ShareService(shareRepository, diagramRepository, events::add);
+        stubOwnerInfo();
+        when(shareRepository.deleteByIdAndDiagramId(any(), any())).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> publishing.revokeShare(diagramId, UUID.randomUUID(), Caller.user(ownerId)))
+                .isInstanceOf(NotFoundException.class);
+        assertThat(events).isEmpty();
     }
 
     private void stubOwnerInfo() {

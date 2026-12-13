@@ -4,6 +4,8 @@ import com.diagramio.domain.TransactionRunner;
 import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.access.DiagramAccess;
 import com.diagramio.domain.access.Permission;
+import com.diagramio.domain.collab.DiagramEvent;
+import com.diagramio.domain.collab.DiagramEventPublisher;
 import com.diagramio.domain.diagram.Diagram;
 import com.diagramio.domain.diagram.DiagramAccessInfo;
 import com.diagramio.domain.diagram.DiagramRepository;
@@ -30,16 +32,27 @@ public class DiagramVersionService {
     private final DiagramVersionRepository versionRepository;
     private final TransactionRunner transactionRunner;
     private final Clock clock;
+    private final DiagramEventPublisher events;
 
     public DiagramVersionService(DiagramRepository diagramRepository,
                                  DiagramVersionRepository versionRepository,
                                  TransactionRunner transactionRunner,
                                  Clock clock) {
+        this(diagramRepository, versionRepository, transactionRunner, clock, DiagramEventPublisher.NONE);
+    }
+
+    /** @param events sự kiện "nội dung bị thay" sau khi khôi phục (B8), phát sau commit */
+    public DiagramVersionService(DiagramRepository diagramRepository,
+                                 DiagramVersionRepository versionRepository,
+                                 TransactionRunner transactionRunner,
+                                 Clock clock,
+                                 DiagramEventPublisher events) {
         this.diagramRepository = diagramRepository;
         this.access = new DiagramAccess(diagramRepository);
         this.versionRepository = versionRepository;
         this.transactionRunner = transactionRunner;
         this.clock = clock;
+        this.events = events;
     }
 
     public List<DiagramVersionSummary> listVersions(UUID diagramId, Caller caller) {
@@ -77,7 +90,7 @@ public class DiagramVersionService {
      * version của sơ đồ tăng thêm 1, giống luồng cập nhật sơ đồ.
      */
     public RestoreResult restore(UUID diagramId, UUID versionId, Caller caller) {
-        return transactionRunner.inTransaction(() -> {
+        RestoreResult result = transactionRunner.inTransaction(() -> {
             access.requireLocked(diagramId, caller, Permission.EDIT);
             DiagramVersionSummary target = versionRepository.findSummary(versionId, diagramId)
                     .orElseThrow(() -> versionNotFound(versionId));
@@ -89,6 +102,9 @@ public class DiagramVersionService {
                     .orElseThrow(() -> versionNotFound(versionId));
             return new RestoreResult(restored, backup);
         });
+        // Sau commit (inTransaction trả về khi đã commit): người đang theo dõi sơ đồ tải lại (B8)
+        events.publish(new DiagramEvent.ContentReplaced(diagramId, result.diagram().getVersion()));
+        return result;
     }
 
     private static NotFoundException versionNotFound(UUID versionId) {

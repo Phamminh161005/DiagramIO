@@ -40,6 +40,9 @@ class UserControllerTest {
     private static final UUID USER_ID = UUID.randomUUID();
     private static final User USER = new User(USER_ID, "uet", "uet@gmail.com", "$2a$10$hash",
             Instant.parse("2026-01-01T00:00:00Z"));
+    // Filter JWT đọc cả thời điểm hết hạn (phiên WebSocket của B8 tự đóng lúc đó), nên stub parse, không phải parseUserId
+    private static final JwtTokenProvider.VerifiedToken VALID_TOKEN =
+            new JwtTokenProvider.VerifiedToken(USER_ID, Instant.parse("2099-01-01T00:00:00Z"));
 
     @Autowired
     private MockMvc mockMvc;
@@ -57,7 +60,7 @@ class UserControllerTest {
 
     @Test
     void meWithValidBearerTokenGoesThroughJwtFilter() throws Exception {
-        when(jwtTokenProvider.parseUserId("valid-token")).thenReturn(Optional.of(USER_ID));
+        when(jwtTokenProvider.parse("valid-token")).thenReturn(Optional.of(VALID_TOKEN));
         when(userService.getById(USER_ID)).thenReturn(USER);
 
         mockMvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer valid-token"))
@@ -77,7 +80,7 @@ class UserControllerTest {
 
     @Test
     void meWithoutBearerPrefixReturns401() throws Exception {
-        when(jwtTokenProvider.parseUserId("valid-token")).thenReturn(Optional.of(USER_ID));
+        when(jwtTokenProvider.parse("valid-token")).thenReturn(Optional.of(VALID_TOKEN));
 
         mockMvc.perform(get("/api/v1/users/me").header("Authorization", "valid-token"))
                 .andExpect(status().isUnauthorized());

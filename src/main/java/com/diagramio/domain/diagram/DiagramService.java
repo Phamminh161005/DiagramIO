@@ -3,6 +3,8 @@ package com.diagramio.domain.diagram;
 import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.access.DiagramAccess;
 import com.diagramio.domain.access.Permission;
+import com.diagramio.domain.collab.DiagramEvent;
+import com.diagramio.domain.collab.DiagramEventPublisher;
 import com.diagramio.domain.exception.DiagramNotFoundException;
 import com.diagramio.domain.exception.InvalidInputException;
 import com.diagramio.domain.exception.OptimisticLockConflictException;
@@ -16,10 +18,17 @@ public class DiagramService {
 
     private final DiagramRepository repository;
     private final DiagramAccess access;
+    private final DiagramEventPublisher events;
 
     public DiagramService(DiagramRepository repository) {
+        this(repository, DiagramEventPublisher.NONE);
+    }
+
+    /** @param events sự kiện cho người đang theo dõi sơ đồ (B8): nội dung bị thay cả, sơ đồ bị xóa; phát sau commit */
+    public DiagramService(DiagramRepository repository, DiagramEventPublisher events) {
         this.repository = repository;
         this.access = new DiagramAccess(repository);
+        this.events = events;
     }
 
     public Diagram createDiagram(Diagram diagram) {
@@ -51,6 +60,8 @@ public class DiagramService {
      * giờ đi trước CSDL. Vì vậy version gửi lên nhỏ hơn version đọc được thì chắc chắn đã cũ (409, không ghi); mọi
      * trường hợp khác do câu UPDATE quyết định, và câu UPDATE không ghi gì lấy từ lần đọc đó ngoài các cột không bao
      * giờ đổi (id, chủ).
+     *
+     * <p>Câu UPDATE tự commit; sau đó người đang theo dõi sơ đồ nhận sự kiện "nội dung bị thay" (B8) và tải lại.
      */
     public Diagram updateDiagram(UUID id, String title, DiagramType diagramType, DiagramData data,
                                  boolean isPublic, Caller caller, Integer requestVersion) {
@@ -71,14 +82,18 @@ public class DiagramService {
         Instant now = Instant.now();
         diagram.updateMetadata(title, diagramType, caller.userId(), now);
         diagram.replaceContent(data, caller.userId(), now);
-        return repository.updateIfVersion(diagram, changePrivacy).orElseThrow(() -> new OptimisticLockConflictException(
-                id, requestVersion, repository.findAccessInfo(id).map(DiagramAccessInfo::version)
+        Diagram saved = repository.updateIfVersion(diagram, changePrivacy).orElseThrow(() ->
+                new OptimisticLockConflictException(id, requestVersion, repository.findAccessInfo(id)
+                        .map(DiagramAccessInfo::version)
                         .orElseThrow(() -> new DiagramNotFoundException("Diagram not found: " + id))));
+        events.publish(new DiagramEvent.ContentReplaced(id, saved.getVersion()));
+        return saved;
     }
 
     public void deleteDiagram(UUID id, Caller caller) {
         access.require(id, caller, Permission.MANAGE);
         repository.deleteById(id);
+        events.publish(new DiagramEvent.Deleted(id));
     }
 
     public Diagram getDiagramById(UUID id, Caller caller) {

@@ -39,6 +39,8 @@ class ArchitectureTest {
                         "javax.imageio..",
                         "org.apache.pdfbox..",
                         "org.postgresql..")
+                // org.springframework.. đã gồm cả STOMP, WebSocket (org.springframework.messaging..,
+                // org.springframework.web.socket.., B8): sự kiện cộng tác đi qua port DiagramEventPublisher
                 .because("tầng nghiệp vụ chỉ được dùng Java thuần")
                 .check(classes);
     }
@@ -89,6 +91,20 @@ class ArchitectureTest {
                         type -> type.isInterface()
                                 && type.getName().startsWith("com.diagramio.domain.")
                                 && type.getSimpleName().endsWith("Repository")))
+                .check(classes);
+    }
+
+    /**
+     * STOMP và WebSocket (B8) là một cổng vào như HTTP: cấu hình ở {@code config}, gửi sự kiện tới topic ở {@code api},
+     * xác thực và phân quyền phiên ở {@code infrastructure.security} (như filter bảo mật). Tầng dữ liệu và domain không
+     * biết đến chúng.
+     */
+    @Test
+    void chiApiConfigVaInfrastructureSecurityDungStompWebSocket() {
+        noClasses().that().resideOutsideOfPackages("com.diagramio.api..", "com.diagramio.config..",
+                        "com.diagramio.infrastructure.security..")
+                .should().dependOnClassesThat().resideInAnyPackage("org.springframework.messaging..",
+                        "org.springframework.web.socket..")
                 .check(classes);
     }
 

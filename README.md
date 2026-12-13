@@ -27,9 +27,9 @@ Bốn đối tượng chính là User (tài khoản), Diagram (tên, loại UML/
 Đã làm:
 
 - **Pha 1:** đăng ký, đăng nhập bằng JWT; quản lý sơ đồ; lịch sử phiên bản và khôi phục; chia sẻ công khai và qua link; chống ghi đè bằng optimistic locking; tài liệu OpenAPI; đóng gói Docker.
-- **Pha 2 (tới B7):** bộ đo hiệu năng tái lập được trên Kaggle; truy cập dữ liệu chỉ đọc và ghi đúng phần cần thiết; cache hai tầng (Caffeine, Redis) cho sơ đồ và phiên bản; ETag và 304; cache xác thực link chia sẻ với thu hồi có hiệu lực ngay; giới hạn kích thước request; nhiều instance sau Nginx, probe liveness và readiness, tắt máy êm, khởi động lại cuốn chiếu không rơi request; giới hạn tần suất đăng nhập (theo địa chỉ và theo email), trần số phép băm mật khẩu chạy cùng lúc, phát hiện refresh token bị dùng lại; xuất sơ đồ ra PNG, SVG, PDF, JSON qua hàng đợi trên PostgreSQL, worker là tiến trình riêng; nội dung phiên bản lưu một lần cho mỗi nội dung khác nhau của một sơ đồ; CI.
+- **Pha 2 (tới B8):** bộ đo hiệu năng tái lập được trên Kaggle; truy cập dữ liệu chỉ đọc và ghi đúng phần cần thiết; cache hai tầng (Caffeine, Redis) cho sơ đồ và phiên bản; ETag và 304; cache xác thực link chia sẻ với thu hồi có hiệu lực ngay; giới hạn kích thước request; nhiều instance sau Nginx, probe liveness và readiness, tắt máy êm, khởi động lại cuốn chiếu không rơi request; giới hạn tần suất đăng nhập (theo địa chỉ và theo email), trần số phép băm mật khẩu chạy cùng lúc, phát hiện refresh token bị dùng lại; xuất sơ đồ ra PNG, SVG, PDF, JSON qua hàng đợi trên PostgreSQL, worker là tiến trình riêng; nội dung phiên bản lưu một lần cho mỗi nội dung khác nhau của một sơ đồ; cộng tác theo thao tác (sửa từng phần tử qua PATCH, thay đổi của người khác tới qua WebSocket STOMP, giữa các instance qua Redis); CI.
 
-Chưa làm hoặc ngoài phạm vi: giao diện frontend và canvas; cộng tác thời gian thực (WebSocket, CRDT); đăng nhập qua bên thứ ba; khôi phục mật khẩu qua email; mẫu sơ đồ.
+Chưa làm hoặc ngoài phạm vi: giao diện frontend và canvas; CRDT, OT, danh tính khách và presence khi cộng tác; đăng nhập qua bên thứ ba; khôi phục mật khẩu qua email; mẫu sơ đồ.
 
 ## 2. Công nghệ
 
@@ -80,20 +80,21 @@ Trong mỗi tầng, code được chia theo tính năng:
 
 ```
 src/main/java/com/diagramio/
-├── api/             auth, user, diagram, version, share, export (mỗi phần có controller và dto/), dto/ dùng chung,
+├── api/             auth, user, diagram, version, share, export, collab (mỗi phần có controller và dto/), dto/ dùng chung,
 │                    RequestSizeLimitFilter, TrustedProxyHeaderFilter, ConditionalRequests (ETag), RawJsonSerializer
 ├── domain/          auth, user, diagram, version, share, access (Caller, DiagramAccess, Permission), ratelimit,
-│                    export (ExportService phía API, ExportProcessor phía worker), exception
+│                    export (ExportService phía API, ExportProcessor phía worker), collab (thao tác, DiagramEditor,
+│                    sự kiện), exception
 ├── infrastructure/  auth, user, share (entity JPA, adapter), diagram, version (adapter SQL),
 │                    cache (decorator, Caffeine, Redis, bộ theo dõi Redis), ratelimit (token bucket trong JVM, trên
-│                    Redis), security (JWT, filter, BCrypt có bulkhead), export (hàng đợi bằng SQL, vẽ SVG, PNG,
-│                    PDF, worker)
+│                    Redis), security (JWT, filter, BCrypt có bulkhead, interceptor STOMP, phiên WebSocket),
+│                    export (hàng đợi bằng SQL, vẽ SVG, PNG, PDF, worker), collab (nhật ký thao tác, sự kiện qua Redis)
 └── config/          AuthConfig, DiagramConfig, DiagramVersionConfig, ShareConfig, CacheConfig, CacheProperties,
-                     RateLimitConfig, ExportConfig, ExportProperties, SecurityConfig, WebConfig, OpenApiConfig,
-                     ShutdownConfig
+                     RateLimitConfig, ExportConfig, ExportProperties, CollaborationConfig, CollaborationProperties,
+                     WebSocketConfig, SecurityConfig, WebConfig, OpenApiConfig, ShutdownConfig
 src/main/resources/db/migration/   V1__create_tables.sql, V2__seed_sample_user.sql, V3__create_refresh_tokens.sql,
                                    V4__phase2_indexes.sql, V5__refresh_token_family.sql, V6__export_jobs.sql,
-                                   V7__version_contents.sql, V8__diagram_content_hash_not_null.sql
+                                   V7__version_contents.sql, V8__diagram_content_hash_not_null.sql, V9__diagram_ops.sql
 ```
 
 Các điểm thiết kế chính:
@@ -108,8 +109,9 @@ Các điểm thiết kế chính:
 - **Bảo vệ phần đăng nhập** ([ADR-0007](docs/adr/0007-bao-ve-dang-nhap.md)): token bucket theo địa chỉ client cho đăng nhập, đăng ký, refresh token (chặn trước khi tốn phép băm nào) và theo email cho các lần đăng nhập sai; nhiều instance thì bucket nằm trên Redis, Redis lỗi thì tính tạm trong JVM. Địa chỉ client chỉ lấy từ `X-Forwarded-For` khi request đến từ proxy tin cậy. Số phép băm BCrypt chạy cùng lúc có trần (bulkhead), quá thì 503. Refresh token thuộc một họ theo phiên đăng nhập: gửi lại token đã dùng thì cả họ bị thu hồi.
 - **Xuất sơ đồ qua hàng đợi** ([ADR-0008](docs/adr/0008-xuat-so-do-bat-dong-bo.md)): yêu cầu xuất tạo một job trong bảng `export_jobs` (chép nội dung sơ đồ ngay trong CSDL) và trả 202; worker là tiến trình riêng (cùng jar, profile `worker`, không có web server) lấy job bằng `FOR UPDATE SKIP LOCKED` có hạn giữ việc, vẽ rồi lưu file; client hỏi trạng thái rồi tải file. Worker chết giữa chừng thì job được worker khác lấy lại, không mất. Việc vẽ tốn CPU không chen vào luồng xử lý request của API.
 - **Phiên bản lưu theo nội dung** ([ADR-0009](docs/adr/0009-luu-phien-ban-theo-noi-dung.md)): mỗi nội dung khác nhau của một sơ đồ lưu một lần trong `diagram_contents`, khóa là sơ đồ và SHA-256 của nội dung (app tính khi ghi sơ đồ); phiên bản chỉ giữ hash. Bản sao lưu tự động khi khôi phục hay một lần lưu không có gì thay đổi chỉ thêm một dòng nhỏ. Snapshot vẫn là một câu lệnh chép trong CSDL; không dùng chung nội dung giữa các sơ đồ, nên không có kênh phụ giữa người dùng và không cần job dọn rác.
+- **Cộng tác theo thao tác** ([ADR-0010](docs/adr/0010-cong-tac-theo-thao-tac.md)): client gửi một lô thao tác trên từng phần tử (`node.update`, `edge.add`, `node.remove`...) qua `PATCH /diagrams/{id}/content`; server khóa dòng sơ đồ, áp lô lên bản mới nhất, ghi nội dung và ghi lô vào nhật ký `diagram_ops` trong một transaction. Hai người sửa hai phần tử khác nhau không còn 409. Sau commit, người đang theo dõi sơ đồ nhận thay đổi qua WebSocket STOMP (xác thực trong khung CONNECT, quyền kiểm tra khi SUBSCRIBE và kiểm tra lại khi quyền đổi); giữa các instance, sự kiện đi qua Redis pub/sub. Client lỡ sự kiện thì bắt kịp bằng `GET /diagrams/{id}/ops?since=`.
 - **Dữ liệu sơ đồ là kiểu `DiagramData`** (kiểm tra cấu trúc `nodes`/`edges` và 2 MB khi tạo từ request), loại sơ đồ là enum `DiagramType`. Body request lớn hơn 4 MB bị từ chối (413) trước khi được đọc ([ADR-0005](docs/adr/0005-ra-soat-gia-co-sau-b3.md)).
-- **Schema do Flyway quản lý**, Hibernate chỉ kiểm tra schema khớp với entity (`ddl-auto: validate`). CSDL gồm bảy bảng: `users`, `refresh_tokens`, `diagrams`, `diagram_versions`, `diagram_contents`, `diagram_shares`, `export_jobs`.
+- **Schema do Flyway quản lý**, Hibernate chỉ kiểm tra schema khớp với entity (`ddl-auto: validate`). CSDL gồm tám bảng: `users`, `refresh_tokens`, `diagrams`, `diagram_versions`, `diagram_contents`, `diagram_shares`, `export_jobs`, `diagram_ops`.
 
 ## 4. Đặc tả API
 
@@ -129,6 +131,9 @@ Mọi endpoint có tiền tố `/api/v1`. Đặc tả đầy đủ (request, res
 | | GET | `/diagrams/{id}` | Chi tiết sơ đồ kèm dữ liệu; có `ETag`, nhận `If-None-Match` | Sơ đồ công khai, chủ, hoặc có link |
 | | PUT | `/diagrams/{id}` | Cập nhật sơ đồ, kèm `version` | Chủ hoặc link edit |
 | | DELETE | `/diagrams/{id}` | Xóa sơ đồ | Chủ |
+| Cộng tác | PATCH | `/diagrams/{id}/content` | Áp một lô thao tác trên từng phần tử, kèm `baseVersion` | Chủ hoặc link edit |
+| | GET | `/diagrams/{id}/ops?since=` | Các lô thao tác sau một version, để bắt kịp; 410 thì tải lại sơ đồ | Chủ hoặc có link |
+| | WebSocket | `/ws` (STOMP) | CONNECT kèm `Authorization` hoặc `X-Share-Token`, SUBSCRIBE `/topic/diagrams/{id}` để nhận thay đổi | Xem được sơ đồ, có tài khoản hoặc link |
 | Phiên bản | GET | `/diagrams/{id}/versions` | Danh sách phiên bản, mới nhất trước | Chủ hoặc có link |
 | | POST | `/diagrams/{id}/versions` | Lưu phiên bản mới kèm ghi chú | Chủ hoặc link edit |
 | | GET | `/diagrams/{id}/versions/{version_id}` | Chi tiết một phiên bản (bất biến, client được giữ mãi) | Chủ hoặc có link |
@@ -154,6 +159,7 @@ Các quy tắc nghiệp vụ chính:
 - Phiên bản đã lưu không sửa được (`Cache-Control: private, max-age=31536000, immutable`). Khi khôi phục, hệ thống tự lưu một phiên bản sao lưu trạng thái hiện tại rồi mới chép dữ liệu cũ vào, cả hai bước trong một transaction.
 - Danh sách sơ đồ luôn sắp "mới sửa trước" (`updatedAt` giảm dần, rồi theo `id`), nên thứ tự giữa các trang ổn định.
 - Xuất sơ đồ là bất đồng bộ: `POST /diagrams/{id}/exports` trả 202 kèm `Location` và `Retry-After`; client hỏi `GET /exports/{jobId}` theo `Retry-After` tới khi `status` là `done` rồi tải `downloadUrl`. File đúng nội dung sơ đồ lúc yêu cầu (`renderedVersion`) và được giữ 24 giờ. Khách xem được sơ đồ công khai nhưng muốn xuất thì phải đăng nhập. Mỗi người có tối đa 5 job chưa xong. Bản đồng bộ `GET /diagrams/{id}/export?format=` chỉ có khi server chạy `diagramio.export.mode=sync` (để đo so sánh).
+- Cộng tác: `PATCH /diagrams/{id}/content` nhận `baseVersion` (version client đang thấy) và 1 tới 1.000 thao tác, áp lần lượt lên bản mới nhất; `baseVersion` cũ hơn vẫn được áp, lớn hơn version hiện tại thì 409. Thao tác lên phần tử không còn chỉ bị từ chối riêng (trả trong `rejected`); xóa node thì xóa luôn các edge nối vào; `id` và đầu nối của edge không đổi được. Người theo dõi nhận sự kiện `ops`, `replaced` (PUT, khôi phục: tải lại) hoặc `deleted`; thấy hụt version thì gọi `ops?since=`, nhận 410 thì tải lại sơ đồ. Link bị thu hồi thì phiên WebSocket dùng link đó bị đóng ngay.
 - Chỉ chủ quản lý được link chia sẻ. Link `view` cho xem sơ đồ và lịch sử; link `edit` cho sửa thêm sơ đồ, lưu và khôi phục phiên bản. Link bị thu hồi hoặc bị đổi quyền thì thay đổi có hiệu lực ngay từ request tiếp theo; mở lại link đã thu hồi nhận 404.
 
 Mọi lỗi trả cùng một khung JSON:
@@ -167,12 +173,13 @@ Mọi lỗi trả cùng một khung JSON:
 |---|---|
 | 202 | Không phải lỗi: yêu cầu xuất đã vào hàng đợi |
 | 304 | Không phải lỗi: sơ đồ chưa đổi so với `If-None-Match` (không có body) |
-| 400 | Thiếu trường, sai định dạng, `title` dài hơn 255 ký tự, `data` sai cấu trúc hoặc quá 2 MB, `size` lớn hơn 100, mật khẩu cũ sai |
+| 400 | Thiếu trường, sai định dạng, `title` dài hơn 255 ký tự, `data` sai cấu trúc hoặc quá 2 MB, `size` lớn hơn 100, mật khẩu cũ sai; lô thao tác sai cấu trúc; `since` lớn hơn version hiện tại |
 | 401 | Chưa xác thực, token sai hoặc hết hạn, sai email hoặc mật khẩu; chỉ cầm `X-Share-Token` khi gọi endpoint cần tài khoản (`/users/me`, đăng xuất, sơ đồ của tôi, quản lý link); bị từ chối trên một sơ đồ khi không có tài khoản lẫn link của sơ đồ đó (ví dụ khách mở sơ đồ riêng tư) |
 | 403 | Đã biết người gọi (có tài khoản, hoặc có link của chính sơ đồ đó) nhưng không đủ quyền với sơ đồ |
 | 404 | Không tìm thấy sơ đồ, phiên bản, link, đường dẫn; token chia sẻ đã bị thu hồi |
 | 405 | Sai method HTTP (header `Allow` liệt kê method hợp lệ) |
-| 409 | Lệch `version` khi cập nhật hoặc lưu phiên bản; email hay username đã tồn tại; tải file xuất khi job chưa xong hoặc đã lỗi |
+| 409 | Lệch `version` khi cập nhật hoặc lưu phiên bản; `baseVersion` của `PATCH .../content` lớn hơn version hiện tại; email hay username đã tồn tại; tải file xuất khi job chưa xong hoặc đã lỗi |
+| 410 | `GET .../ops?since=` không bắt kịp được bằng nhật ký thao tác (PUT hoặc khôi phục ở giữa, lô cũ đã bị cắt, lịch sử quá 2 MB): client tải lại sơ đồ |
 | 413 | Body request lớn hơn 4 MB (bị từ chối trước khi đọc) |
 | 415 | Sai `Content-Type` (API nhận `application/json`) |
 | 429 | Quá giới hạn tần suất đăng nhập, đăng ký, refresh token; quá 5 job xuất chưa xong; kèm `Retry-After` |
@@ -257,6 +264,7 @@ Kiểm thử:
   - `RequestLimitsE2eTest`, `RedisDownAtStartupE2eTest`: giới hạn body (413) và app khởi động được khi Redis chưa lên.
   - `GracefulShutdownE2eTest`, `NginxFailoverE2eTest`: tắt êm (request đang chạy vẫn xong, readiness báo từ chối trước khi cổng đóng) và Nginx thật trước hai instance thật (Nginx thôi gửi tới một instance rồi instance đó tắt giữa lúc có tải mà không request nào lỗi; hết instance thì Nginx trả 502 theo khung JSON của API; client không tự đổi được địa chỉ của mình qua Nginx).
   - `RateLimitE2eTest`: giới hạn theo địa chỉ (429 kèm `Retry-After`), lần đăng nhập sai thứ 6 với một email bị chặn từ địa chỉ nào cũng vậy, email chưa đăng ký bị đếm như nhau.
+  - `CollaborationE2eTest`: PATCH, `ops?since` và WebSocket STOMP với từng vai trò, đóng phiên khi thu hồi link hay sơ đồ thôi công khai, và test hội tụ (nhiều người gửi thao tác ngẫu nhiên cùng lúc; trạng thái trong CSDL bằng kết quả phát lại sự kiện mọi người nhận và bằng kết quả phát lại nhật ký).
   - `ExportE2eTest`, `ExportSyncE2eTest`, `ExportWorkerProcessE2eTest`: xuất qua hàng đợi (mọi định dạng, file đúng nội dung lúc yêu cầu, quyền của từng vai trò, thu hồi link chặn job cũ), bản đồng bộ, và profile `worker` chạy như tiến trình riêng vẽ job do API tạo.
 - Dùng JDK mới hơn 21 (ví dụ 25) thì thêm `-DargLine="-Dnet.bytebuddy.experimental=true"` để Mockito chạy được.
 
@@ -302,6 +310,7 @@ Các cấu hình so sánh (mỗi cấu hình là một tag, cấu hình bật/t�
 | C6s, C6, C6w2 | `v2.6-b6` | B6: một instance sau Nginx, xuất đồng bộ trong request (C6s) so với hàng đợi và 1 (C6) hoặc 2 (C6w2) worker; W6 = W2 cộng 30 yêu cầu xuất PNG sơ đồ lớn, W6k: giết một worker giữa chừng | `b6` |
 | C6, C6i, C6w2i | `v2.6.1` | B6 đo lại: worker hạ ưu tiên bằng `nice 10` (C6) so với SCHED_IDLE, 1 (C6i) hoặc 2 (C6w2i) worker | `b6r` |
 | C6, C7, C7z | `v2.6.1`, `v2.7-b7` | B7: mỗi phiên bản một bản sao `data` (C6) so với lưu theo nội dung, nén pglz (C7) hoặc LZ4 (C7z, cấu hình của CSDL); WH = sinh lịch sử 1.000 sơ đồ × 50 lần sửa rồi lưu, kèm khôi phục | `b7` |
+| C7, C8, C8x3 | `v2.7.1`, `v2.8-b8` | B8: 20 và 50 người cùng sửa một sơ đồ (W4), đọc rồi PUT cả sơ đồ (C7) so với PATCH thao tác cộng WebSocket ở 1 (C8) hoặc 3 instance sau Nginx (C8x3) | `b8` |
 
 Kết quả B1, B2 (phiên `b12`, Kaggle Intel Xeon 2,20 GHz, khác máy của phiên M0 nên C0 cũng khác; chỉ so trong cùng phiên), chi tiết ở [docs/pha-2/ket-qua.md](docs/pha-2/ket-qua.md):
 
@@ -392,7 +401,7 @@ Kế hoạch chi tiết: [docs/ke-hoach-pha-2.md](docs/ke-hoach-pha-2.md). Các 
 | B5 | Đăng nhập (BCrypt) chiếm hết CPU, không chống dò mật khẩu, refresh token bị đánh cắp vẫn dùng được | Xong, đã đo: bão đăng nhập không còn làm sụp hệ thống (p95 các endpoint khác 10,5 giây → 31 ms), chặn đúng sau 5 lần sai; mức tăng p95 ≤ 20% chưa đạt trên máy 3 CPU | [0007](docs/adr/0007-bao-ve-dang-nhap.md) |
 | B6 | Xuất PNG/SVG/PDF là việc nặng (hàng trăm ms tới vài giây CPU mỗi sơ đồ lớn), vẽ trong request làm chậm cả hệ thống | Xong, đã đo: vẽ trong request làm app hết heap, p95 các endpoint khác lên 238 ms; hàng đợi giữ ở 18 ms, mọi job xong kể cả khi giết worker; mức tăng p95 ≤ 20% chưa đạt khi worker chung CPU với API | [0008](docs/adr/0008-xuat-so-do-bat-dong-bo.md) |
 | B7 | Mỗi phiên bản là một bản sao đầy đủ của `data`, kể cả bản sao lưu khi khôi phục | Đã triển khai và đo trên Kaggle. WH giảm 15% dung lượng, dưới mục tiêu giảm 50%. W3 có p95 lưu phiên bản tăng 28% do băm trong CSDL các sơ đồ ghi trước B7, đã sửa bằng migration V8; độ trễ khôi phục và xem phiên bản trong khoảng dao động của mốc cũ. Migration V7 mất 46,9 giây. | [0009](docs/adr/0009-luu-phien-ban-theo-noi-dung.md) |
-| B8 | Cộng tác thời gian thực theo thao tác (tùy chọn) | Chưa làm | |
+| B8 | Hai người cùng sửa thì người lưu sau nhận 409; mỗi lần sửa gửi lại cả sơ đồ; không thấy thay đổi của nhau (tùy chọn) | Đã triển khai và kiểm chứng bằng test (gồm test hội tụ). Chạy thử W4 trên máy dev, 20 người sửa: cách cũ bị 409 ở 39% số lần ghi, lan truyền p95 khoảng 1 giây; PATCH không có 409 nào, lan truyền p95 37 ms, mỗi lần sửa gửi 116 byte thay vì khoảng 80 KB. Chờ phiên Kaggle `b8`. | [0010](docs/adr/0010-cong-tac-theo-thao-tac.md) |
 
 Kết quả không phụ thuộc phần cứng (đo bằng test, sơ đồ 50 KB):
 
@@ -412,9 +421,9 @@ Kết quả không phụ thuộc phần cứng (đo bằng test, sơ đồ 50 KB
 
 - [docs/openapi.yaml](docs/openapi.yaml): đặc tả API dạng OpenAPI 3.1. Xem trực quan bằng cách mở file trong [Swagger Editor](https://editor.swagger.io) (File, Import file) hoặc extension OpenAPI của VS Code.
 - [docs/luong-nghiep-vu.md](docs/luong-nghiep-vu.md): flowchart các luồng xác thực, phân quyền, cập nhật sơ đồ, phiên bản, chia sẻ và xuất sơ đồ.
-- [docs/viec-tiep-theo.md](docs/viec-tiep-theo.md): tiến độ và cách làm các việc còn lại của pha 2 (lượt đo cuối, tài liệu, B8 tùy chọn).
+- [docs/viec-tiep-theo.md](docs/viec-tiep-theo.md): tiến độ và cách làm các việc còn lại của pha 2 (phiên Kaggle `b8`, lượt đo cuối, tài liệu).
 - [docs/ke-hoach-pha-2.md](docs/ke-hoach-pha-2.md): kế hoạch pha 2; [docs/pha-2/danh-gia-hien-trang.md](docs/pha-2/danh-gia-hien-trang.md): đánh giá hiện trạng và số đo C0.
-- [docs/adr/](docs/adr/): ADR-0001 (phương pháp đo), ADR-0002 (truy cập dữ liệu), ADR-0003 (cache hai tầng, ETag), ADR-0004 (cache token chia sẻ), ADR-0005 (rà soát và gia cố), ADR-0006 (nhiều instance, sẵn sàng), ADR-0007 (bảo vệ đăng nhập), ADR-0008 (xuất sơ đồ bất đồng bộ), ADR-0009 (lưu phiên bản theo nội dung).
+- [docs/adr/](docs/adr/): ADR-0001 (phương pháp đo), ADR-0002 (truy cập dữ liệu), ADR-0003 (cache hai tầng, ETag), ADR-0004 (cache token chia sẻ), ADR-0005 (rà soát và gia cố), ADR-0006 (nhiều instance, sẵn sàng), ADR-0007 (bảo vệ đăng nhập), ADR-0008 (xuất sơ đồ bất đồng bộ), ADR-0009 (lưu phiên bản theo nội dung), ADR-0010 (cộng tác theo thao tác).
 - [bench/README.md](bench/README.md): cách chạy bộ đo trên Kaggle và trên máy.
 - [docs/pha-1/kiem-thu-tai-locust.md](docs/pha-1/kiem-thu-tai-locust.md): số đo pha 1.
 - [AGENTS.md](AGENTS.md): quy tắc kiến trúc, transaction, cache, bảo mật và kiểm thử của dự án.

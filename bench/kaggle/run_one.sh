@@ -12,7 +12,10 @@
 #               (B4: W2 qua nhiều instance; w7 giết instance 1 bằng kill -9 ở 1/3 pha đo và bật lại ở 2/3; w7r khởi
 #               động lại cuốn chiếu từng instance, Nginx thôi gửi tới instance trước khi nó tắt êm) | wh (B7: sinh
 #               lịch sử phiên bản HISTORY_DIAGRAMS sơ đồ × HISTORY_ROUNDS vòng sửa rồi lưu, khôi phục sau mỗi
-#               HISTORY_RESTORE_EVERY vòng; bench/k6/history.js; chạy tới khi xong việc, chỉ với --mode closed)
+#               HISTORY_RESTORE_EVERY vòng; bench/k6/history.js; chạy tới khi xong việc, chỉ với --mode closed) | w4
+#               (B8: level người cùng sửa một sơ đồ, mỗi người một node, trung bình 1 lần/giây; COLLAB_MODE=put đọc
+#               rồi PUT cả sơ đồ như trước B8, patch gửi thao tác và nhận thay đổi qua WebSocket; bench/k6/collab.js;
+#               chỉ với --mode closed)
 #   --mode      closed (level = số VU) | fixed (level = request/giây) | capacity (level bỏ qua; bậc tải lấy từ
 #               RATE_START, RATE_STEP, RATE_MAX, STEP)
 #   --instances số instance sau Nginx (B4); 0 (mặc định) là một app nghe thẳng APP_PORT như trước
@@ -74,6 +77,7 @@ case "$workload" in
   w7) script=w2.js; incident='kill' ;;
   w7r) script=w2.js; incident='rolling' ;;
   wh) script=history.js; [ "$mode" = closed ] || die "wh chỉ chạy với --mode closed (level = số VU)" ;;
+  w4) script=collab.js; [ "$mode" = closed ] || die "w4 chỉ chạy với --mode closed (level = số người sửa)" ;;
   *) die "workload chưa hỗ trợ: $workload" ;;
 esac
 if [ "$incident" = worker-kill ]; then
@@ -97,7 +101,7 @@ for name in WARMUP_RAMP RAMP_FROM RATE_START RATE_STEP RATE_MAX STEP SETTLE MAX_
             ABORT_ERROR_RATE ZIPF_S MIX PAGE_SIZE W1_PAYLOAD PASSWORD CLIENT_IP_HEADER STORM_AT STORM_DURATION \
             STORM_STUFFING STORM_SPRAY STORM_VICTIMS STORM_BOTS STORM_ADDRESSES STORM_MAX_VUS EXPORT_AT \
             EXPORT_SPREAD EXPORT_WINDOW EXPORT_FORMAT EXPORT_SIZE EXPORT_TIMEOUT HISTORY_DIAGRAMS HISTORY_ROUNDS \
-            HISTORY_RESTORE_EVERY HISTORY_EDIT HISTORY_SEED HISTORY_MAX_DURATION; do
+            HISTORY_RESTORE_EVERY HISTORY_EDIT HISTORY_SEED HISTORY_MAX_DURATION COLLAB_MODE COLLAB_SIZE             COLLAB_INTERVAL COLLAB_JITTER COLLAB_SEED COLLAB_MAX_RETRIES COLLAB_HEARTBEAT; do
   if [ -n "${!name:-}" ]; then
     k6_env+=(-e "$name=${!name}")
   fi

@@ -2,7 +2,7 @@
 # Chạy một ma trận đo trọn vẹn trong một phiên: ghi cấu hình máy, build jar từng cấu hình, tạo CSDL mẫu,
 # chạy mọi phép đo (lặp REPS lần, xen kẽ các cấu hình trong mỗi vòng), cuối cùng tổng hợp báo cáo.
 #
-#   bash bench/kaggle/run_matrix.sh [b12|b3|b4|b4r|b5|b6|b6r|b7|tune|m0|quick]
+#   bash bench/kaggle/run_matrix.sh [b12|b3|b4|b4r|b5|b6|b6r|b7|b8|tune|m0|quick]
 #
 # b12    C0 (v2.0-m0), C1 (B1, tag v2.1-b1), C2 (B2, cache Caffeine), C3 (B2, Caffeine + Redis): W1, W2, W3 và
 #        EXPLAIN của C0, C1; mỗi phép đo 3 lần, khoảng 6,5-7 giờ trên Kaggle (REPS=2: 4,7 giờ ở phiên 20261126)
@@ -37,6 +37,11 @@
 #        (QA-ST1: dung lượng bảng phiên bản), W3 (độ trễ lưu, khôi phục, xem phiên bản trên sơ đồ lớn), W2 400 req/s ở
 #        C6, C7 (không chậm đi ở kịch bản chính). CSDL mẫu của C7, C7z chạy migration V7 một lần (migrate_template.sh,
 #        thời gian ghi ở template-C7.txt). Mỗi phép đo 2 lần, khoảng 2,5 giờ
+# b8     cộng tác theo thao tác (B8, ADR-0010): W4 = 20 và 50 người cùng sửa một sơ đồ cỡ M, mỗi người một node,
+#        trung bình 1 lần/giây. C7 (v2.7.1): cách trước B8, đọc rồi PUT cả sơ đồ, 409 thì đọc lại và thử lại
+#        (COLLAB_MODE=put); C8: PATCH một thao tác, thay đổi của người khác tới qua WebSocket STOMP; C8x3: như C8 qua
+#        3 instance sau Nginx, sự kiện đi qua Redis pub/sub giữa các instance. Thêm W2 400 req/s ở C7, C8 (hạ tầng
+#        cộng tác không làm chậm kịch bản chính). Mỗi phép đo 2 lần, khoảng 2 giờ
 # tune   tinh chỉnh runtime của B1, mỗi lần một biến: pool Hikari 10 (mặc định) / 20, virtual threads; W2
 #
 # Warm-up 180 giây từ b3 trở đi: phiên b12 (60 giây) cho thấy JIT còn chạy suốt phút đầu của pha đo (CPU app ở
@@ -194,6 +199,24 @@ case "$matrix" in
     )
     PROFILE_PLAN=()
     ;;
+  b8)
+    CONFIGS=(C7 C8 C8x3)
+    DEFAULT_REF=([C7]=v2.7.1)
+    DEFAULT_ARGS=([C7]="--diagramio.cache.mode=two-level" [C8]="--diagramio.cache.mode=two-level"
+                  [C8x3]="--diagramio.cache.mode=two-level")
+    DEFAULT_INSTANCES=([C7]=1 [C8]=1 [C8x3]=3)
+    DEFAULT_HEAP=([C8x3]=2g)
+    : "${REPS:=2}" "${SCALE:=1.0}" "${WARMUP:=180}" "${MEASURE:=180}" "${MIGRATE_TEMPLATES:=1}"
+    # C7 không có PATCH: W4 của nó là cách cũ (put). Cùng seed nên mọi cấu hình nhận cùng một lịch sửa
+    PLAN=(
+      "w4 closed 20 COLLAB_MODE=put ONLY=C7"
+      "w4 closed 20 COLLAB_MODE=patch ONLY=C8,C8x3"
+      "w4 closed 50 COLLAB_MODE=put ONLY=C7"
+      "w4 closed 50 COLLAB_MODE=patch ONLY=C8,C8x3"
+      "w2 fixed 400 WARMUP_RAMP=90 ONLY=C7,C8"
+    )
+    PROFILE_PLAN=()
+    ;;
   tune)
     CONFIGS=(C1 C1pool20 C1vt)
     DEFAULT_REF=([C1]=v2.1-b1 [C1pool20]=v2.1-b1 [C1vt]=v2.1-b1)
@@ -227,7 +250,8 @@ case "$matrix" in
   quick)
     # Cây làm việc hiện tại ở ba chế độ cache (đường không cache, Caffeine, Redis), cộng hai instance sau Nginx
     # với cả hai kiểu sự cố của W7, cộng một instance sau Nginx với giới hạn thật của B5 cho W5, cộng xuất sơ đồ của
-    # B6 ở cả hai cách: hàng đợi với 2 worker (W6, W6k) và vẽ ngay trong request (W6), cộng sinh lịch sử của B7 (WH)
+    # B6 ở cả hai cách: hàng đợi với 2 worker (W6, W6k) và vẽ ngay trong request (W6), cộng sinh lịch sử của B7 (WH),
+    # cộng W4 của B8 ở cả hai cách: PUT cả sơ đồ (C3) và PATCH qua hai instance (C4x2: sự kiện đi qua Redis)
     CONFIGS=(C1 C2 C3 C4x2 C5 C6 C6s)
     DEFAULT_ARGS=([C1]="--diagramio.cache.mode=none" [C2]="--diagramio.cache.mode=local"
                   [C3]="--diagramio.cache.mode=two-level" [C4x2]="--diagramio.cache.mode=two-level"
@@ -253,11 +277,13 @@ case "$matrix" in
       "w6 fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=60 EXPORT_COUNT=6 EXPORT_AT=10 EXPORT_SPREAD=5 EXPORT_WINDOW=30 EXPORT_TIMEOUT=40 ONLY=C6,C6s"
       "w6k fixed 50 MAX_VUS=100 PRE_VUS=20 MEASURE=60 EXPORT_COUNT=6 EXPORT_AT=10 EXPORT_SPREAD=5 EXPORT_WINDOW=30 EXPORT_TIMEOUT=40 ONLY=C6"
       "wh closed 4 WARMUP=5 HISTORY_DIAGRAMS=50 HISTORY_ROUNDS=6 HISTORY_RESTORE_EVERY=2 ONLY=C1,C3"
+      "w4 closed 5 COLLAB_MODE=put ONLY=C3"
+      "w4 closed 5 COLLAB_MODE=patch ONLY=C4x2"
     )
     PROFILE_PLAN=("w2 fixed 50 MAX_VUS=100 PRE_VUS=20")
     ;;
   *)
-    die "ma trận không có: $matrix (b12 | b3 | b4 | b4r | b5 | b6 | b6r | b7 | tune | m0 | quick)"
+    die "ma trận không có: $matrix (b12 | b3 | b4 | b4r | b5 | b6 | b6r | b7 | b8 | tune | m0 | quick)"
     ;;
 esac
 export WARMUP MEASURE

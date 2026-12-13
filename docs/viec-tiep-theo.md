@@ -2,7 +2,7 @@
 
 Tài liệu này dành cho thành viên nhận làm tiếp pha 2 mà không theo dõi các phiên làm việc trước. Đọc xong phải biết: cái gì đã xong, cái gì còn thiếu, làm từng việc theo các bước nào, làm xong thì cần nộp lại những gì.
 
-- Cập nhật ngày 11/12/2026 sau khi tổng hợp phiên đo B7 trên Kaggle.
+- Cập nhật ngày 13/12/2026 sau khi xong code B8 (tag `v2.8-b8`); phiên Kaggle `b8` chưa chạy.
 - Repo làm việc: [vietsosad/DiagramIO_16](https://github.com/vietsosad/DiagramIO_16) (bản fork). Không mở PR vào repo gốc `Phamminh161005/DiagramIO`.
 - Khi xong một việc trong danh sách, cập nhật lại tài liệu này: đánh dấu việc đã xong, ghi link tới kết quả.
 
@@ -19,7 +19,7 @@ Tài liệu này dành cho thành viên nhận làm tiếp pha 2 mà không theo
    - [Việc 3. Lượt đo cuối C0 so với C-final](#việc-3-lượt-đo-cuối-c0-so-với-c-final)
    - [Việc 4. Tài liệu kết thúc pha 2](#việc-4-tài-liệu-kết-thúc-pha-2)
    - [Việc 5. Notebook Kaggle công khai](#việc-5-notebook-kaggle-công-khai)
-   - [Việc 6. B8: cộng tác theo thao tác (tùy chọn)](#việc-6-b8-cộng-tác-theo-thao-tác-tùy-chọn)
+   - [Việc 6. B8: cộng tác theo thao tác, phiên Kaggle `b8`](#việc-6-b8-cộng-tác-theo-thao-tác-phiên-kaggle-b8)
    - [Việc 7. Các phép đo và cải tiến tùy chọn khác](#việc-7-các-phép-đo-và-cải-tiến-tùy-chọn-khác)
    - [Việc 8. Báo cáo cuối và slide](#việc-8-báo-cáo-cuối-và-slide)
 6. [Checklist cho mỗi PR](#6-checklist-cho-mỗi-pr)
@@ -33,7 +33,7 @@ Theo thứ tự này, khoảng nửa ngày:
 1. [README.md](../README.md): bài toán, kiến trúc, cách chạy, mục 7 (tiến độ pha 2).
 2. [AGENTS.md](../AGENTS.md): **quy tắc bắt buộc** của code (tầng, transaction, cache, bảo mật, test). Mọi PR phải giữ đúng các quy tắc này. Phần lớn quy tắc ra đời từ một lỗi có thật hoặc một số đo; đừng bỏ quy tắc nào khi chưa đọc ADR tương ứng.
 3. [docs/ke-hoach-pha-2.md](ke-hoach-pha-2.md): mục 3 (phương pháp đo, kịch bản W1-W7, thuộc tính chất lượng QA-*), mục 5 (các bài toán B1-B8), mục 9 (checklist).
-4. [docs/pha-2/ket-qua.md](pha-2/ket-qua.md): mục 1 (tóm tắt), 5 (đánh giá theo QA), 12 (giới hạn), 13 (việc tiếp theo).
+4. [docs/pha-2/ket-qua.md](pha-2/ket-qua.md): mục 1 (tóm tắt), 5 (đánh giá theo QA), 13 (giới hạn), 14 (việc tiếp theo).
 5. [docs/adr/0001-phuong-phap-do.md](adr/0001-phuong-phap-do.md): đo thế nào thì số liệu mới được dùng trong báo cáo.
 6. [bench/README.md](../bench/README.md): cách chạy bộ đo trên Kaggle và trên máy.
 
@@ -52,16 +52,18 @@ Các ADR còn lại đọc khi làm tới phần liên quan (danh sách ở [m�
 | B5 | Giới hạn tần suất, bulkhead BCrypt, họ refresh token | `v2.5-b5` | 0007 | `20261201-131556-b5` | Bão đăng nhập không còn làm sụp hệ thống; mức +20% của QA-R1 chưa đạt |
 | B6 | Xuất PNG/SVG/PDF/JSON qua hàng đợi PostgreSQL và worker riêng | `v2.6-b6`, `v2.6.1` | 0008 | `20261205-132054-b6` | 30/30 job xong kể cả khi giết worker; mức +20% của QA-P4 chưa đạt (worker chung CPU với API) |
 | B7 | Lưu nội dung phiên bản một lần cho mỗi sơ đồ (khử trùng lặp theo SHA-256) | `v2.7-b7` | 0009 | [`20261207-201055-b7`](../bench/results/20261207-201055-b7/report.md) | WH giảm 15% dung lượng, QA-ST1 chưa đạt; W3 có p95 lưu phiên bản tăng 28% do băm trong CSDL các sơ đồ ghi trước B7, đã sửa bằng migration V8 (ADR-0009 mục 7); V7 mất 46,9 giây |
-| B8 | Cộng tác thời gian thực theo thao tác | | | | Chưa làm, tùy chọn ([việc 6](#việc-6-b8-cộng-tác-theo-thao-tác-tùy-chọn)) |
+| B8 | Cộng tác theo thao tác: PATCH từng phần tử, sự kiện qua WebSocket STOMP và Redis | `v2.8-b8` | 0010 | Chưa chạy (ma trận `b8`, [việc 6](#việc-6-b8-cộng-tác-theo-thao-tác-phiên-kaggle-b8)) | Máy dev, 20 người sửa: 409 39,4% → 0%, lan truyền p95 1.032 → 37 ms; QA-C1 chờ số Kaggle |
 
 Những gì còn thiếu so với [checklist của kế hoạch](ke-hoach-pha-2.md#9-checklist):
 
 - [x] Số đo Kaggle của B7 (ma trận `b7`). [Kết quả B7](pha-2/ket-qua.md#11-b7-lưu-phiên-bản-theo-nội-dung)
 - [x] `ArchitectureTest` mở rộng; `AGENTS.md` cập nhật quy tắc pha 2. Xem [quy tắc](../AGENTS.md#architecture) và [kiểm thử](../src/test/java/com/diagramio/ArchitectureTest.java).
+- [x] B8: code, test, tài liệu (tag `v2.8-b8`, ADR-0010).
+- [ ] Phiên Kaggle `b8` ([việc 6](#việc-6-b8-cộng-tác-theo-thao-tác-phiên-kaggle-b8)).
 - [ ] Lượt đo cuối C0 so với C-final trong cùng một phiên Kaggle.
-- [ ] Tài liệu kết thúc: `docs/pha-2/kien-truc.md` và luồng 9-11 trong `luong-nghiep-vu.md` đã có (tới B7); còn rà lại `openapi.yaml`, README mục Pha 2, cập nhật hai file trên khi có B8.
+- [ ] Tài liệu kết thúc: `docs/pha-2/kien-truc.md`, luồng 9-12 trong `luong-nghiep-vu.md` và `openapi.yaml` đã có tới B8; còn README mục Pha 2 (bảng kết quả tổng) sau lượt đo cuối, và rà chéo.
 - [ ] Notebook Kaggle công khai, link trong README.
-- [ ] Tùy chọn: B8, `b6r`, `tune`.
+- [ ] Tùy chọn: `b6r`, `tune`; `guestId` và presence của B8.
 
 ## 2. Chuẩn bị môi trường
 
@@ -103,16 +105,17 @@ Chi tiết cách chạy (từ IDE, nhiều instance sau Nginx, worker) ở [READ
 
 - Commit secret (`.env`, mật khẩu, token). `.env.example` chỉ chứa giá trị mẫu.
 - Commit `results.tgz` hay log thô của phiên đo. Chỉ commit các file tóm tắt theo [bench/README mục 5](../bench/README.md#5-lưu-kết-quả-vào-repo); `bench/results/.gitignore` đã loại log thô và `prom.csv`.
-- Sửa một migration đã có trên `main` (`V1` tới `V8`). Flyway kiểm checksum nên app sẽ không khởi động được. Thay đổi CSDL mới là `V9__<mo_ta>.sql`, `V10__...`.
+- Sửa một migration đã có trên `main` (`V1` tới `V9`). Flyway kiểm checksum nên app sẽ không khởi động được. Thay đổi CSDL mới là `V10__<mo_ta>.sql`, `V11__...`.
 - Đưa số đo trên máy dev vào báo cáo như kết luận. Pha 2 chỉ so sánh số Kaggle, và hai cấu hình chỉ so với nhau khi đo trong **cùng một phiên** ([ADR-0001](adr/0001-phuong-phap-do.md)). Số máy dev chỉ dùng để thử bộ đo, hoặc cho các đại lượng không phụ thuộc phần cứng (dung lượng, số câu SQL).
 
 **Các test giữ quy tắc, không được làm đỏ hay nới cho qua:**
 
-- `ArchitectureTest`: tầng `domain` chỉ dùng Java thuần; `api` không gọi thẳng `infrastructure`.
+- `ArchitectureTest`: tầng `domain` chỉ dùng Java thuần; `api` không gọi thẳng `infrastructure`; chỉ `api`, `config`, `infrastructure.security` dùng STOMP và WebSocket.
 - `SqlPerRequestE2eTest`: số câu SQL, commit, lần lấy kết nối và số lần chở `data` của từng endpoint. Thay đổi làm đổi các con số này thì sửa con số trong test **cùng PR**, và giải thích trong mô tả PR vì sao số đổi.
 - `ManagementEndpointsE2eTest`, `NginxFailoverE2eTest`, `GracefulShutdownE2eTest`, `RateLimitE2eTest`: các quy tắc bảo mật và vận hành ghi trong `AGENTS.md`.
+- `CollaborationE2eTest`, `LiveSessionsTest`, `StompAccessInterceptorTest`: quyền của phiên WebSocket, đóng phiên khi mất quyền, hội tụ của các lô thao tác đồng thời (B8).
 
-**Tài liệu:** viết bằng tiếng Việt như các file đang có. Mỗi quyết định kiến trúc mới có một ADR ([mẫu](ke-hoach-pha-2.md#phụ-lục-a-mẫu-adr)), số tiếp theo là **ADR-0010**. Endpoint hay hợp đồng API đổi thì xuất lại `docs/openapi.yaml` (lệnh ở README mục 5, "Việc thường làm khác").
+**Tài liệu:** viết bằng tiếng Việt như các file đang có. Mỗi quyết định kiến trúc mới có một ADR ([mẫu](ke-hoach-pha-2.md#phụ-lục-a-mẫu-adr)), số tiếp theo là **ADR-0011**. Endpoint hay hợp đồng API đổi thì xuất lại `docs/openapi.yaml` (lệnh ở README mục 5, "Việc thường làm khác").
 
 ## 4. Danh sách việc
 
@@ -120,14 +123,14 @@ Chi tiết cách chạy (từ IDE, nhiều instance sau Nginx, worker) ở [READ
 |---|---|---|---|---|
 | 1 | Phiên Kaggle `b7` và báo cáo B7 (đã xong) | Có | 112 phút chạy ma trận | Không |
 | 2 | Quy tắc pha 2 trong `AGENTS.md`, mở rộng `ArchitectureTest` (đã xong) | Có | Nửa ngày | Không |
-| 3 | Lượt đo cuối C0 so với C-final | Có | 1 ngày chuẩn bị + 4-5 giờ máy chạy + 1 ngày viết | Việc 1 (và việc 6 nếu làm B8) |
+| 3 | Lượt đo cuối C0 so với C-final | Có | 1 ngày chuẩn bị + 4-5 giờ máy chạy + 1 ngày viết | Việc 1; nên chạy phiên `b8` (việc 6) trước |
 | 4 | Tài liệu kết thúc: `kien-truc.md`, luồng mới, OpenAPI, README | Có | 2-3 ngày | Việc 3 cho bảng kết quả tổng |
 | 5 | Notebook Kaggle công khai | Có | 1 giờ | Việc 3 |
-| 6 | B8: cộng tác theo thao tác | Không (điểm cộng) | 2-3 tuần một người | Nên xong việc 1, 2 trước |
+| 6 | B8: code đã xong (`v2.8-b8`), còn phiên Kaggle `b8` | Không (điểm cộng) | 2-2,5 giờ máy chạy + nửa ngày viết | Không |
 | 7 | `b6r`, `tune`, cải tiến tùy chọn | Không | Mỗi ma trận 1-1,5 giờ máy chạy | |
 | 8 | Báo cáo cuối và slide | Có | 2-3 ngày | Việc 3, 4 |
 
-Việc 1 và 2 đã xong. Nếu làm B8 thì làm trước việc 3, để C-final có cả B8 và lượt đo cuối chỉ chạy một lần.
+Việc 1, 2 và phần code của việc 6 (B8) đã xong, nên C-final gồm cả B8. Chạy phiên `b8` trước việc 3: phiên `b7` cho thấy một phiên đo riêng có thể tìm ra lỗi cần sửa trước lượt đo cuối.
 
 ## 5. Chi tiết từng việc
 
@@ -154,7 +157,7 @@ Khi cần chạy lại, import [notebook benchmark](../bench/kaggle/diagramio-be
    - `api` không phụ thuộc các interface `*Repository` của `domain`, chỉ gọi service.
    - Chỉ `config` và `infrastructure.security` được phụ thuộc `BCryptPasswordHasher`; không lớp nào dùng `BCryptPasswordEncoder` ngoài `BCryptPasswordHasher` (mọi phép băm phải qua `BoundedPasswordHasher`).
    - `domain` không dùng `java.sql..`, `javax.sql..` (bổ sung vào danh sách cấm đã có).
-   - Nếu làm B8: thêm `org.springframework.messaging..`, `org.springframework.web.socket..` vào lời giải thích (đã bị cấm vì nằm trong `org.springframework..`), và luật: chỉ `api` (handler STOMP) và `config` được phụ thuộc chúng.
+   - B8 đã thêm luật: chỉ `api`, `config` và `infrastructure.security` (interceptor STOMP, kiểm lại quyền của phiên đang mở) được phụ thuộc `org.springframework.messaging..`, `org.springframework.web.socket..`.
 3. Mỗi luật mới: thử làm sai một chỗ để thấy test đỏ, rồi bỏ chỗ sai đi.
 4. Đánh dấu mục này trong checklist của kế hoạch.
 
@@ -166,7 +169,7 @@ Khi cần chạy lại, import [notebook benchmark](../bench/kaggle/diagramio-be
 
 **Chốt C-final trước khi viết ma trận.** Đề xuất:
 
-- `Cf`: tag mới nhất (`v2.7.1`: B7 cộng migration V8, hoặc tag của B8 nếu làm). Lượt đo này cũng là lần đo lại W3 sau V8 (ADR-0009 mục 7). Một instance sau Nginx, cache `two-level`, giới hạn tần suất và bulkhead như mặc định (bộ đo nâng giới hạn theo địa chỉ, vì mọi request của k6 đến từ một địa chỉ). Đây là cấu hình "mọi cải tiến" mà vẫn công bằng trên một máy.
+- `Cf`: tag mới nhất (`v2.8-b8`: B7, migration V8 và B8; hoặc tag sửa lỗi sau phiên `b8` nếu có). Lượt đo này cũng là lần đo lại W3 sau V8 (ADR-0009 mục 7). Một instance sau Nginx, cache `two-level`, giới hạn tần suất và bulkhead như mặc định (bộ đo nâng giới hạn theo địa chỉ, vì mọi request của k6 đến từ một địa chỉ). Đây là cấu hình "mọi cải tiến" mà vẫn công bằng trên một máy.
 - `Cf3h`: như `Cf` nhưng 3 instance, mỗi instance heap 2 GB. Chỉ dùng cho W7 và W7r (tính sẵn sàng), **không** dùng để so sức chứa: phiên `b4` cho thấy 3 instance trên một máy 4 vCPU có sức chứa thấp hơn 1 instance (ADR-0006). Trong báo cáo phải nói rõ vì sao C-final của phần sức chứa là một instance.
 - Giữ cùng tổng số kết nối CSDL cho mọi cấu hình (`POOL_TOTAL`, mặc định 12). C0 mặc định 10 kết nối; đặt 12 cho cả C0 để bớt một khác biệt (phiên `b3`: chỉ 0,7-1,0 kết nối đang dùng ở 400 req/s, nên con số này hầu như không ảnh hưởng kết quả).
 
@@ -180,9 +183,9 @@ Bàn với nhóm và ghi quyết định vào ket-qua trước khi chạy: đổ
      final)
        # Kết quả tổng của pha 2: C0 (pha 1 + phần đo) so với mọi cải tiến (Cf: một instance sau Nginx, cache hai
        # tầng); Cf3h (3 instance, heap riêng 2 GB) chỉ cho W7, W7r: trên một máy, thêm instance làm giảm sức chứa
-       # (ADR-0006). CSDL mẫu của Cf chạy migration V2-V7 một lần (MIGRATE_TEMPLATES)
+       # (ADR-0006). CSDL mẫu của Cf chạy migration V2-V9 một lần (MIGRATE_TEMPLATES)
        CONFIGS=(C0 Cf Cf3h)
-       DEFAULT_REF=([C0]=v2.0-m0 [Cf]=v2.7.1 [Cf3h]=v2.7.1)
+       DEFAULT_REF=([C0]=v2.0-m0 [Cf]=v2.8-b8 [Cf3h]=v2.8-b8)
        DEFAULT_ARGS=([C0]="--spring.datasource.hikari.maximum-pool-size=$POOL_TOTAL"
                      [Cf]="--diagramio.cache.mode=two-level" [Cf3h]="--diagramio.cache.mode=two-level")
        DEFAULT_INSTANCES=([Cf]=1 [Cf3h]=3)
@@ -204,7 +207,8 @@ Bàn với nhóm và ghi quyết định vào ket-qua trước khi chạy: đổ
    Cũng sửa: dòng chú thích đầu file (thêm `final` vào danh sách và đoạn mô tả), thông báo lỗi `die "ma trận không có: ..."`, danh sách ma trận trong [bench/README mục 1](../bench/README.md#1-chạy-trên-kaggle) và ô markdown đầu notebook.
 
 2. Những chỗ cần kiểm khi thêm ma trận:
-   - Cấu hình đầu tiên (`C0`) tạo schema của CSDL mẫu. `Cf` có migration V2-V7 (V7 viết lại bảng phiên bản), nên cần `MIGRATE_TEMPLATES=1` để migration chạy một lần, không chạy lại ở mỗi lần đo. Thời gian ghi ở `template-Cf.txt`.
+   - Cấu hình đầu tiên (`C0`) tạo schema của CSDL mẫu. `Cf` có migration V2-V9 (V7 viết lại bảng phiên bản), nên cần `MIGRATE_TEMPLATES=1` để migration chạy một lần, không chạy lại ở mỗi lần đo. Thời gian ghi ở `template-Cf.txt`.
+   - Không cần W4 trong `final`: phiên `b8` đã so cách cũ và cách mới trong cùng một phiên.
    - `PROFILE_PLAN` lấy flame graph trước và sau cho báo cáo (kế hoạch, Phụ lục B). Nếu ma trận chạy quá lâu thì bỏ đi.
    - Ước thời gian theo các phiên trước: `b12` (4 cấu hình × 6 phép đo × 2 lần, warm-up 60 giây) mất 4,7 giờ. Ma trận trên có 2 cấu hình × 5 phép đo × 2 lần với warm-up 180 giây, cộng W7, W7r, cộng flame graph: khoảng 4-5 giờ, dưới giới hạn 12 giờ của Kaggle. Ghi thời gian thật vào chú thích sau phiên.
 3. Chạy thử trên máy, trong container (bench/README mục 2), với dữ liệu nhỏ: `REPS=1 SCALE=0.02 WARMUP=10 MEASURE=20 bash /repo/bench/kaggle/run_matrix.sh final`. Mục đích là thấy mọi dòng của `PLAN` chạy được và `report.md` có đủ các mục, không phải lấy số. Các lần đo sức chứa vẫn dài; có thể tạm bỏ chúng khỏi `PLAN` khi thử.
@@ -223,7 +227,7 @@ Bàn với nhóm và ghi quyết định vào ket-qua trước khi chạy: đổ
 
 **Mục tiêu.** Đủ các sản phẩm bàn giao ở [kế hoạch mục 7](ke-hoach-pha-2.md#7-sản-phẩm-bàn-giao).
 
-**4.1. Tạo `docs/pha-2/kien-truc.md`** (chưa có). Vẽ bằng Mermaid trong markdown (GitHub hiển thị trực tiếp; `luong-nghiep-vu.md` mục 8 đã dùng). Nội dung:
+**4.1. [docs/pha-2/kien-truc.md](pha-2/kien-truc.md)** (đã có, tới B8; rà lại sau lượt đo cuối). Vẽ bằng Mermaid trong markdown (GitHub hiển thị trực tiếp; `luong-nghiep-vu.md` mục 8 đã dùng). Nội dung:
 
 - **C4 mức Context và Container, trước và sau.** Trước (pha 1): client → Spring Boot (một tiến trình) → PostgreSQL. Sau: client → Nginx → N instance API (Caffeine L1) → PostgreSQL, Redis (L2, pub/sub hủy L1, bucket giới hạn tần suất, cache token); worker xuất sơ đồ (cùng jar, profile `worker`) → PostgreSQL (`export_jobs`, `LISTEN/NOTIFY`); cổng quản trị 9090 (Actuator `health`, `prometheus`) chỉ trên `127.0.0.1`.
 - **C4 mức Component của API:** 3 tầng `api` → `domain` → `infrastructure`, `config` nối dây; các port của domain và adapter của chúng. Bảng port và adapter đã có ở [kế hoạch mục 4.3](ke-hoach-pha-2.md#43-port-và-adapter-mới): sửa theo tên lớp thật trong code (ví dụ `CachingDiagramRepository`, `CachingDiagramVersionRepository`, `CachingShareRepository`, `BoundedPasswordHasher`, `RedisRateLimiter` với `LocalRateLimiter` dự phòng, `ExportJobRepository`).
@@ -231,7 +235,7 @@ Bàn với nhóm và ghi quyết định vào ket-qua trước khi chạy: đổ
 - **Sequence các luồng mới:** đọc sơ đồ có cache và ETag/304; ghi (UPDATE có điều kiện, cache ghi sau commit, hủy L1 qua pub/sub); tra token link chia sẻ có cache (dấu "đang đổi" trước khi đổi link); đăng nhập qua giới hạn tần suất và bulkhead; refresh token và thu hồi cả họ khi dùng lại; snapshot và khôi phục với `diagram_contents` (một câu lệnh CTE); xuất sơ đồ (claim, lease, fencing); tắt êm và khởi động lại cuốn chiếu.
 - Mỗi sơ đồ một hai câu giải thích và link tới ADR tương ứng. Không chép lại nội dung ADR.
 
-**4.2. [luong-nghiep-vu.md](luong-nghiep-vu.md).** Hiện có 8 luồng (1-7 là file `.drawio.svg` trong `docs/diagrams/`, 8 là Mermaid). Kế hoạch yêu cầu thêm: đọc có cache, ghi và cập nhật cache, (cộng tác nếu làm B8). Thêm ít nhất:
+**4.2. [luong-nghiep-vu.md](luong-nghiep-vu.md).** Đã có 12 luồng (1-7 là file `.drawio.svg` trong `docs/diagrams/`, 8-12 là Mermaid); các luồng dưới đây đã thêm (9-11), luồng 12 là cộng tác của B8. Còn rà lại sau lượt đo cuối. Danh sách kế hoạch yêu cầu:
 
 - "Đọc sơ đồ có cache và ETag" (L1 → L2 → CSDL; kiểm quyền trước khi trả 304).
 - "Cập nhật sơ đồ và cache" (UPDATE có điều kiện; sau commit ghi cache chỉ khi version mới hơn; tầng sàn version khi thấy bản cũ; tin hủy L1 tới các instance khác).
@@ -260,69 +264,39 @@ Dùng Mermaid cho luồng mới cho thống nhất với mục 8; không cần v
 3. **Share → Public**. Lấy link.
 4. Thêm link vào README (mục 6 hoặc mục 7) và ket-qua mục 2 (dòng của phiên `final`). Đánh dấu mục cuối của checklist.
 
-### Việc 6. B8: cộng tác theo thao tác (tùy chọn)
+### Việc 6. B8: cộng tác theo thao tác, phiên Kaggle `b8`
 
-Đây là phần Could (điểm cộng). Chỉ bắt đầu khi việc 1 và 2 đã xong, và việc 3, 4, 5, 8 còn đủ thời gian sau đó. B8 dở dang thì không merge; báo cáo vẫn đủ nếu không có B8.
+B8 đã có code, test và tài liệu (tag `v2.8-b8`, [ADR-0010](adr/0010-cong-tac-theo-thao-tac.md), [ket-qua mục 12](pha-2/ket-qua.md#12-b8-cộng-tác-theo-thao-tác)). Còn thiếu số đo trên Kaggle: QA-C1 mới có số máy dev.
 
-**Bài toán và thiết kế gốc:** [kế hoạch, B8](ke-hoach-pha-2.md#b8-cộng-tác-thời-gian-thực-theo-thao-tác-could-điểm-cộng). Tóm tắt: hai người cùng sửa thì người lưu sau nhận 409 và phải tải lại cả sơ đồ; mỗi lần sửa gửi lại toàn bộ `data` (tới 2 MB). Thiết kế: client gửi thao tác trên từng phần tử (`node.update`, `edge.add`, `node.remove`, ...), server là bộ sắp thứ tự duy nhất cho mỗi sơ đồ, thao tác trên hai phần tử khác nhau luôn giao hoán nên không cần OT hay CRDT; sự kiện đẩy tới client qua WebSocket (STOMP) và Redis pub/sub giữa các instance. Mục tiêu QA-C1: tỉ lệ 409 gần 0 khi sửa khác phần tử, độ trễ lan truyền p95 ≤ 200 ms.
+**Đã có:**
 
-Kế hoạch viết trước B1-B7, nên phải chỉnh cho kiến trúc hiện tại. Những điểm phải giữ:
+- `PATCH /api/v1/diagrams/{id}/content`: một lô thao tác trên từng phần tử (`node.add`, `node.update`, `node.remove`, `edge.add`, `edge.update`, `edge.remove`). `CollaborationService.applyOperations` khóa dòng sơ đồ, áp lô bằng `DiagramEditor` lên bản mới nhất, ghi qua `DiagramRepository` (version + 1, `content_hash`) và ghi lô vào `diagram_ops` (migration V9, giữ 500 lô mỗi sơ đồ), tất cả trong một transaction. Thao tác không áp được chỉ bị từ chối riêng nó. `baseVersion` cũ vẫn được áp; lớn hơn version hiện tại thì 409.
+- `GET /api/v1/diagrams/{id}/ops?since=`: chỉ trả lịch sử liền mạch tới version hiện tại; có PUT, khôi phục, lô đã bị cắt hoặc quá 2 MB ở giữa thì 410 (client tải lại sơ đồ).
+- WebSocket STOMP tại `/api/v1/ws`, chỉ từ server tới client. CONNECT cần JWT hoặc link (401), SUBSCRIBE `/topic/diagrams/{id}` cần `VIEW`, SEND bị từ chối. Sự kiện phát sau commit, giữa các instance qua Redis pub/sub (kênh riêng, không dùng chung kênh của cache).
+- Quyền của phiên đang mở: đổi vai trò hay thu hồi link, PUT (đổi công khai), khôi phục, xóa sơ đồ thì mọi phiên của sơ đồ được kiểm lại ngay, mất quyền thì bị đóng; ngoài ra quyền không bao giờ cũ hơn 5 giây khi một sự kiện tới phiên.
+- Tắt êm (phiên nhận 1001 trước khi Tomcat dừng) và Nginx (`Upgrade` chỉ cho lần bắt tay WebSocket, `worker_shutdown_timeout 10s`).
+- Test: `CollaborationE2eTest` (23 ca, gồm test hội tụ), hai instance, tắt êm, Nginx, `SqlPerRequestE2eTest`, `ArchitectureTest`. Quy tắc mới ở [AGENTS.md, mục Collaboration (B8)](../AGENTS.md#collaboration-b8).
+- W4 (`bench/k6/collab.js`), ma trận `b8`, mục "Cộng tác (W4, B8)" trong `report.md`. Đã chạy thử trên máy dev, cả trực tiếp lẫn qua Nginx ([ket-qua 12.2](pha-2/ket-qua.md#122-chạy-thử-trên-máy-dev)).
 
-- **Quyền:** chỉ qua `DiagramAccess` (`EDIT` cho PATCH, `VIEW` cho `ops?since=` và đăng ký nhận sự kiện). Không viết `caller.canX(...)` trong service.
-- **Ghi `diagrams` chỉ qua `DiagramRepository`**, để `CachingDiagramRepository` ghi trạng thái mới vào cache sau commit. Không sửa bảng `diagrams` bằng SQL ở adapter khác.
-- **Mỗi lần ghi `data` phải ghi `content_hash`** (`ContentHash.of` của đúng chuỗi JSON app ghi xuống, B7). Không có hash thì snapshot sau đó sai.
-- **`DiagramData.of(json)`** kiểm cấu trúc và giới hạn 2 MB của kết quả sau khi áp thao tác: thao tác hợp lệ mà làm sơ đồ vượt 2 MB thì trả 400, không ghi gì.
-- **Transaction ngắn**, không gọi Redis hay gửi WebSocket trong transaction: phát sự kiện sau commit.
-- **Ứng dụng worker không có web server:** mọi cấu hình WebSocket phải có `@ConditionalOnWebApplication` (`ExportWorkerProcessE2eTest` sẽ báo nếu thiếu).
+**Các bước của phiên `b8`:**
 
-**Các bước:**
+1. Tùy chọn, khoảng 30 phút: chạy ma trận `quick` trong container trên máy ([bench/README mục 2](../bench/README.md#2-chạy-thử-trên-máy-docker)). `quick` có hai lượt W4 nhỏ (5 người sửa: PUT ở C3, PATCH qua hai instance ở C4x2), để chắc bộ đo chạy được trên Linux trước khi tốn một phiên Kaggle.
+2. Trên Kaggle: import [notebook benchmark](../bench/kaggle/diagramio-bench.ipynb). Ô đầu đã là `REF = "v2.8-b8"`, `MATRIX = "b8"`, `REPS = 2`. Chọn CPU, bật Internet, rồi **Save Version → Save & Run All (Commit)**. Ma trận có 16 lượt (8 dòng × 2 lần), mỗi lượt warm-up 180 giây và đo 180 giây, cộng dựng CSDL mẫu và chạy migration V9 cho C8: khoảng 2-2,5 giờ.
+   - C7 (`v2.7.1`, PUT cả sơ đồ) với 20 và 50 người sửa.
+   - C8 (`v2.8-b8`, PATCH, 1 instance) và C8x3 (3 instance sau Nginx, heap 2 GB mỗi instance, sự kiện qua Redis) với 20 và 50 người sửa.
+   - W2 400 req/s ở C7 và C8, để thấy hạ tầng cộng tác không làm chậm kịch bản chính.
+3. Tải `results.tgz` ở tab **Output**, lưu vào `bench/results/<phiên>/` theo [bench/README mục 5](../bench/README.md#5-lưu-kết-quả-vào-repo), như phiên `b7`.
+4. Kiểm trước khi viết:
+   - Mục "Kiểm tra tính hợp lệ của phép đo" trong `report.md`. Với W4, một lượt không hợp lệ khi có lần sửa thất bại, lượt sửa bị bỏ, lỗi WebSocket, phiên hụt hay nhận sai thứ tự version, hoặc version tăng khác số lần sửa xong. Tìm nguyên nhân trước khi dùng số của lượt đó.
+   - C8x3 so với C8: 3 JVM chung 3 CPU (ADR-0006), nên lan truyền có thể chậm hơn. Xem CPU từng tiến trình trước khi kết luận về Redis.
+   - Ở C7, 409 tăng theo số người sửa; ở C8 phải gần 0 ở cả 20 và 50 người.
+5. Viết kết quả:
+   - ket-qua: mục 12.4 "Phiên Kaggle `b8`" (bảng như mục 12.2 cho 20 và 50 người sửa, ba cấu hình, cộng W2), mục 1 (tóm tắt), mục 2 (phiên đo), dòng QA-C1 ở mục 5, mục 13 (bỏ dòng "B8 mới chạy thử trên máy dev"), mục 14.
+   - ADR-0010, mục "Phiên Kaggle `b8`".
+   - Kế hoạch mục 9 (dòng con của B8), README mục 7 (dòng B8), bảng hiện trạng và checklist ở đầu tài liệu này.
+6. Phiên đo tìm ra lỗi thì sửa trên nhánh `pha2-b8-fix`, gắn tag `v2.8.1`, và dùng tag đó làm C-final ở việc 3 (phiên `b7` cũng đã tìm ra lỗi W3, sửa bằng V8 ở `v2.7.1`).
 
-1. **ADR-0010** (đề xuất trước khi viết code, để nhóm duyệt): sửa theo thao tác thay vì CRDT (kế hoạch, mục 4.4 đã có lý do); thứ tự do server quyết; xung đột cùng trường thì ghi sau thắng; giới hạn giữ `diagram_ops`; cách client bắt kịp khi hụt sự kiện; cách xử lý PUT và khôi phục (thay cả nội dung) trong luồng thao tác.
-2. **Domain (Java thuần, test thuần):**
-   - `DiagramOperation` (sealed interface: `NodeAdd`, `NodeUpdate`, `NodeRemove`, `EdgeAdd`, `EdgeUpdate`, `EdgeRemove`) và một lớp áp thao tác lên nội dung, trả nội dung mới cùng danh sách `applied` và `rejected`.
-   - Quy tắc: thao tác lên phần tử không còn thì chỉ thao tác đó bị từ chối (không 409 cả lô); xóa node thì xóa luôn các edge nối vào; `edge.add` tới node không có thì từ chối; `node.add` trùng id thì từ chối.
-   - Unit test: hai thao tác trên hai phần tử khác nhau cho cùng kết quả theo mọi thứ tự; xóa node kéo theo edge; lô có thao tác hỏng vẫn áp các thao tác còn lại.
-3. **Migration `V9__diagram_ops.sql`:** bảng `diagram_ops (diagram_id UUID REFERENCES diagrams(id) ON DELETE CASCADE, version INT, ops JSONB, actor_id UUID NULL, share_id UUID NULL, created_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (diagram_id, version))`. Giữ N bản gần nhất mỗi sơ đồ (ví dụ 500): xóa bản cũ hơn trong cùng transaction khi ghi, không cần job dọn. Ghi một dòng đánh dấu "thay toàn bộ" (`ops` rỗng, kiểu `replace`) cho mỗi lần PUT hay khôi phục, để client đọc `ops?since=` biết phải tải lại cả sơ đồ.
-4. **Service `applyOperations(diagramId, caller, baseVersion, ops)`** trong `DiagramService`, chạy trong `TransactionRunner`:
-   1. `DiagramAccess.requireLocked(diagramId, caller, EDIT)` (khóa dòng, các PATCH cùng sơ đồ xếp hàng);
-   2. đọc `data` hiện tại (một câu SELECT; cần nội dung để áp thao tác);
-   3. áp thao tác, `DiagramData.of(...)`;
-   4. `updateIfVersion` qua `DiagramRepository` (version + 1, `content_hash` mới);
-   5. ghi `diagram_ops`;
-   6. sau commit: phát sự kiện `{diagramId, version, ops đã áp, actor}`.
-
-   Khác PUT: `baseVersion` cũ hơn vẫn được áp, vì thao tác áp lên bản mới nhất; `baseVersion` chỉ để client biết mình thiếu những gì. Đánh đổi phải ghi trong ADR: mỗi PATCH vẫn đọc và ghi toàn bộ `data` trong CSDL (lợi ích là ít byte qua mạng và không 409, không phải ít việc cho CSDL). Áp thao tác thẳng bằng hàm `jsonb` trong SQL phức tạp hơn nhiều; chỉ làm nếu số đo cho thấy cần.
-5. **API:**
-   - `PATCH /api/v1/diagrams/{id}/content` → `200 {version, applied, rejected}`; 400 nếu thao tác sai cấu trúc; quyền như PUT (chủ sở hữu, link `EDIT`).
-   - `GET /api/v1/diagrams/{id}/ops?since=<version>` → danh sách thao tác sau `since`; 410 nếu `since` cũ hơn bản giữ lại hoặc có dòng "thay toàn bộ" (client tải lại sơ đồ).
-   - Body nhận qua `RequestSizeLimitFilter` như mọi request khác. Nginx không gửi lại PATCH (đã có quy tắc trong `AGENTS.md`).
-   - Cập nhật OpenAPI.
-6. **Phát sự kiện:** port `DiagramEventPublisher` trong `domain`. Adapter: một bản trong JVM (cache `none`, `local`, một instance) và một bản Redis pub/sub (`redis`, `two-level`). Có thể dùng chung kết nối pub/sub mà `RedisCacheMonitor` đang dùng để hủy L1, nhưng kênh riêng. Redis lỗi thì client hụt sự kiện: client thấy version nhảy cóc thì gọi `ops?since=`. Không bao giờ chặn request vì không gửi được sự kiện.
-7. **WebSocket (Spring WebSocket + STOMP):**
-   - Endpoint `/api/v1/ws`, broker đơn giản cho `/topic/diagrams/{id}`.
-   - Xác thực một lần lúc CONNECT trong một `ChannelInterceptor` (JWT hoặc `X-Share-Token`), dùng lại đúng phần kiểm token của filter bảo mật hiện có, không viết thêm bản thứ hai.
-   - Lúc SUBSCRIBE: kiểm `VIEW` qua `DiagramAccess`.
-   - **Thu hồi link phải có hiệu lực ngay** (`AGENTS.md`, mục Security). Phiên WebSocket đang mở bằng một link vừa bị thu hồi phải bị đóng: phát một sự kiện "link bị thu hồi" tới mọi instance, instance đóng các phiên dùng token đó. JWT hết hạn thì đóng phiên lúc hết hạn.
-   - `SecurityConfig`: mở đường bắt tay WebSocket, giữ thứ tự filter (`RequestSizeLimitFilter`, `TrustedProxyHeaderFilter`, giới hạn tần suất).
-8. **Nginx** (`deploy/nginx/server.conf`, chỉ sửa ở đây):
-   - Thêm `location` cho `/api/v1/ws` với `proxy_http_version 1.1`, header `Upgrade` và `Connection "upgrade"`, `proxy_read_timeout` dài hơn nhịp heartbeat của STOMP.
-   - Giữ nguyên cách ghi đè `X-Forwarded-For`.
-   - CI chạy `nginx -t`; thêm vào `NginxFailoverE2eTest` một ca WebSocket đi qua Nginx.
-9. **Tắt êm và khởi động lại cuốn chiếu:** phiên WebSocket không tự kết thúc nên sẽ giữ instance tới hết `SHUTDOWN_TIMEOUT`. Khi instance nhận SIGTERM, gửi cho client lệnh kết nối lại (hoặc đóng phiên) để client nối sang instance khác, theo đúng thứ tự pha `SmartLifecycle` trong `AGENTS.md`. `GracefulShutdownE2eTest` phải xanh; thêm một ca có phiên WebSocket đang mở.
-10. **Test:**
-    - Unit test domain (bước 2) và test service với port giả.
-    - E2E PATCH theo vai trò: chủ, link `EDIT` được; link `VIEW` 403; khách 401; người khác 403 hoặc 404 như các endpoint hiện có; payload sai 400; vượt 2 MB sau khi áp 400.
-    - **Test hội tụ:** nhiều client gửi thao tác ngẫu nhiên cùng lúc. Trạng thái cuối trong CSDL phải bằng kết quả phát lại `diagram_ops`, và bằng trạng thái mà mỗi client dựng lại từ các sự kiện nhận được.
-    - Hai instance thật (theo mẫu `TwoInstanceCacheE2eTest`): sửa ở instance A, client nối với instance B nhận được sự kiện; link bị thu hồi ở A thì phiên ở B bị đóng.
-    - `SqlPerRequestE2eTest`: thêm hàng cho PATCH và `ops?since=`.
-    - `ArchitectureTest`: xem việc 2.
-11. **Đo (W4, ma trận `b8`):**
-    - Script k6 mới `bench/k6/collab.js`: 20 VU cùng mở một sơ đồ, mỗi VU sửa một phần tử khác nhau mỗi giây. Mỗi VU giữ một kết nối WebSocket (module WebSocket của k6; tên module tùy phiên bản k6 mà `setup.sh` cài, xem tài liệu k6; khung STOMP tự viết vì k6 không có sẵn) và đo độ trễ lan truyền: thời điểm gửi ghi trong thao tác, so với lúc VU khác nhận sự kiện (cùng máy nên cùng đồng hồ).
-    - So C7 (PUT toàn bộ, `v2.7.1`) với C8 (PATCH và WebSocket): tỉ lệ 409, số lần sửa thành công mỗi giây, byte mỗi lần sửa, p95 xử lý, p95 lan truyền; C8 với 1 và 3 instance.
-    - Thêm phần W4 vào `report.py` (theo mẫu phần WH, W6) và ma trận `b8` vào `run_matrix.sh`. Chạy thử trong container trước khi lên Kaggle.
-12. **Tài liệu:** ADR-0010 (kèm số đo); ket-qua mục B8; luồng "Cộng tác" trong `luong-nghiep-vu.md`; README; `AGENTS.md` (quy tắc mới: sự kiện sau commit, quyền khi CONNECT, SUBSCRIBE, đóng phiên khi thu hồi); tag `v2.8-b8`.
-
-Có thể làm sau nếu còn thời gian: danh tính khách (`guestId` theo phiên WebSocket) và presence (ai đang mở sơ đồ) bằng Redis có TTL (kế hoạch, B8 mục 4).
+**Chưa làm, tùy chọn:** danh tính khách (`guestId` theo phiên WebSocket) và presence (ai đang mở sơ đồ) bằng Redis có TTL (kế hoạch, B8 mục 4; ADR-0010 mục 8).
 
 ### Việc 7. Các phép đo và cải tiến tùy chọn khác
 
@@ -366,6 +340,11 @@ Mỗi việc dưới đây độc lập; chỉ làm khi các việc bắt buộc
 - **E2E đều chạy từ 127.0.0.1**, nên `E2eTestBase` nâng giới hạn theo địa chỉ; giới hạn theo email vẫn thật. Test nào đăng nhập sai nhiều lần với cùng một email sẽ bị chặn từ lần thứ 6. Test giới hạn tần suất cho mỗi client giả một `X-Forwarded-For` riêng.
 - **`@WebMvcTest`** import `WebSliceTestConfig`, không import `SecurityConfig` một mình.
 - **Cấu hình mới cần web server** mà không có `@ConditionalOnWebApplication` làm hỏng profile `worker`.
+- **B8:**
+  - Ném exception trong `StompAccessInterceptor`: Spring nuốt nó (vì `setPreserveReceiveOrder`), client không nhận được gì. Từ chối bằng `LiveSessions.reject`.
+  - Phát sự kiện trong transaction, hoặc thêm một thay đổi có thể lấy mất quyền (vai trò link, công khai, xóa) mà không phát sự kiện kiểm lại phiên: phiên WebSocket giữ quyền cũ.
+  - Trả một phần lịch sử ở `ops?since=` thay vì 410: client áp thiếu và lệch khỏi CSDL mà không biết.
+  - Bỏ `worker_shutdown_timeout` ở một bản cấu hình Nginx: phiên WebSocket giữ worker cũ sống mãi và `rolling-restart.sh` chờ không bao giờ xong.
 - **Phiên Kaggle:**
   - Quên bật Internet thì setup lỗi ngay.
   - Phiên tối đa 12 giờ; kết quả được ghi sau từng lần chạy, nên phiên dừng giữa chừng vẫn còn các lần đã xong.
@@ -392,6 +371,7 @@ Mỗi việc dưới đây độc lập; chỉ làm khi các việc bắt buộc
 | Giới hạn tần suất, bulkhead, họ refresh token | [ADR-0007](adr/0007-bao-ve-dang-nhap.md) |
 | Hàng đợi xuất sơ đồ, worker | [ADR-0008](adr/0008-xuat-so-do-bat-dong-bo.md) |
 | Lưu phiên bản theo nội dung | [ADR-0009](adr/0009-luu-phien-ban-theo-noi-dung.md) |
+| Cộng tác theo thao tác, WebSocket, quyền của phiên đang mở | [ADR-0010](adr/0010-cong-tac-theo-thao-tac.md) |
 | Luồng xử lý từng chức năng | [luong-nghiep-vu.md](luong-nghiep-vu.md) |
 | Đặc tả API | [openapi.yaml](openapi.yaml) |
 | Thêm cấu hình hay ma trận đo | [bench/README mục 6](../bench/README.md#6-thêm-một-cấu-hình-mới), [run_matrix.sh](../bench/kaggle/run_matrix.sh) |

@@ -5,6 +5,7 @@ import com.diagramio.api.dto.ErrorResponse;
 import com.diagramio.domain.ratelimit.RateLimit;
 import com.diagramio.domain.ratelimit.RateLimiter;
 import com.diagramio.domain.share.ShareService;
+import com.diagramio.infrastructure.security.CallerAuthenticator;
 import com.diagramio.infrastructure.security.JwtAuthenticationFilter;
 import com.diagramio.infrastructure.security.JwtTokenProvider;
 import com.diagramio.infrastructure.security.RateLimitFilter;
@@ -62,16 +63,24 @@ public class SecurityConfig {
             "/api/v1/auth/login",
             "/api/v1/auth/refresh-token",
             "/api/v1/shares/**",
+            // Bắt tay WebSocket (B8): xác thực trong khung STOMP CONNECT (StompAccessInterceptor), vì trình duyệt không
+            // đặt được header Authorization cho bước bắt tay; khách vô danh bị từ chối ở CONNECT
+            WebSocketConfig.ENDPOINT,
             "/v3/api-docs/**",
             "/v3/api-docs.yaml",
             "/swagger-ui.html",
             "/swagger-ui/**"
     };
 
+    /** Kiểm token cho cả filter HTTP và phiên WebSocket (B8): một chỗ duy nhất. */
+    @Bean
+    public CallerAuthenticator callerAuthenticator(JwtTokenProvider jwtTokenProvider, ShareService shareService) {
+        return new CallerAuthenticator(jwtTokenProvider, shareService);
+    }
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
-                                                   JwtTokenProvider jwtTokenProvider,
-                                                   ShareService shareService,
+                                                   CallerAuthenticator callerAuthenticator,
                                                    ObjectMapper objectMapper,
                                                    Environment environment,
                                                    RateLimiter rateLimiter,
@@ -92,10 +101,11 @@ public class SecurityConfig {
                             .requestMatchers(HttpMethod.GET, "/api/v1/diagrams/*").permitAll()
                             .anyRequest().authenticated();
                 })
-                .addFilterBefore(new JwtAuthenticationFilter(jwtTokenProvider),
+                .addFilterBefore(new JwtAuthenticationFilter(callerAuthenticator),
                         UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(rateLimitFilter(rateLimiter, rateLimits, objectMapper), JwtAuthenticationFilter.class)
-                .addFilterAfter(new ShareTokenAuthenticationFilter(shareService), JwtAuthenticationFilter.class);
+                .addFilterAfter(new ShareTokenAuthenticationFilter(callerAuthenticator),
+                        JwtAuthenticationFilter.class);
         return http.build();
     }
 

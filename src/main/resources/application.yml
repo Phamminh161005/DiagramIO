@@ -118,6 +118,15 @@ diagramio:
     max-attempts: 3
     lease: 60s
     retention: 24h
+  # Cộng tác theo thao tác (B8, ADR-0010): PATCH /diagrams/{id}/content, sự kiện qua WebSocket STOMP tại /api/v1/ws.
+  # Giữa nhiều instance, sự kiện đi qua Redis khi cache mode có Redis. Ý nghĩa từng giá trị: CollaborationProperties.
+  collab:
+    kept-batches: 500
+    event-queue: 10000
+    recheck-after: 5s
+    max-subscriptions: 16
+    heartbeat: 10s
+    allowed-origins: "*"
   auth:
     hashing:
       # Bulkhead BCrypt (B5): tối đa max-concurrent phép băm cùng lúc mỗi instance (0: một nửa số CPU, ít nhất 1), chờ

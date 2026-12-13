@@ -1,14 +1,12 @@
 package com.diagramio.infrastructure.security;
 
 import com.diagramio.domain.access.Caller;
-import com.diagramio.domain.share.ShareService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.List;
-import java.util.UUID;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -26,10 +24,10 @@ public class ShareTokenAuthenticationFilter extends OncePerRequestFilter {
 
     public static final String HEADER = "X-Share-Token";
 
-    private final ShareService shareService;
+    private final CallerAuthenticator authenticator;
 
-    public ShareTokenAuthenticationFilter(ShareService shareService) {
-        this.shareService = shareService;
+    public ShareTokenAuthenticationFilter(CallerAuthenticator authenticator) {
+        this.authenticator = authenticator;
     }
 
     @Override
@@ -37,20 +35,21 @@ public class ShareTokenAuthenticationFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String token = request.getHeader(HEADER);
         if (token != null && !token.isBlank()) {
-            shareService.resolveShareToken(token).ifPresent(share -> {
-                Caller caller = new Caller(currentUserId(), share.sharedDiagramId(), share.shareRole());
+            Caller current = currentCaller();
+            Caller caller = authenticator.withShareToken(current, token);
+            if (!caller.equals(current)) {
                 SecurityContextHolder.getContext().setAuthentication(
                         new UsernamePasswordAuthenticationToken(caller, null, List.of()));
-            });
+            }
         }
         chain.doFilter(request, response);
     }
 
-    /** userId do filter JWT đặt vào trước đó (principal Caller.user), null nếu chưa đăng nhập. */
-    private static UUID currentUserId() {
+    /** Caller.user do filter JWT đặt vào trước đó, Caller.anonymous() nếu chưa đăng nhập. */
+    private static Caller currentCaller() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         return authentication != null && authentication.getPrincipal() instanceof Caller caller
-                ? caller.userId()
-                : null;
+                ? Caller.user(caller.userId())
+                : Caller.anonymous();
     }
 }

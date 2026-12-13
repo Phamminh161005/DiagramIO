@@ -47,7 +47,8 @@ import org.testcontainers.utility.MountableFile;
  * đứng trước hai instance thật của app, cache {@code two-level} (B4, ADR-0006). Kiểm tra những gì chỉ đúng khi có
  * proxy: địa chỉ bên ngoài trong response, body lớn không bị ghi ra file tạm, lỗi của Nginx theo khung JSON của API,
  * và tắt êm một instance giữa lúc có tải mà không mất request nào: GET, PUT đi kết nối giữ sẵn và được gửi lại nếu
- * instance đóng kết nối; POST đi kết nối mới và bị instance đang tắt từ chối ngay ở bước kết nối.
+ * instance đóng kết nối; POST đi kết nối mới và bị instance đang tắt từ chối ngay ở bước kết nối. WebSocket (B8) đi
+ * qua được Nginx và không làm kẹt lần nạp lại cấu hình.
  *
  * <p>Nginx gọi app qua cổng của máy chạy test, kết nối TCP thẳng (instance đã tắt thì kết nối bị từ chối như trong
  * triển khai thật), bằng một tên riêng trỏ tới gateway IPv4 của Docker: {@code host.docker.internal} của Docker Desktop
@@ -121,6 +122,7 @@ class NginxFailoverE2eTest {
                 + "server %s:%d max_fails=1 fail_timeout=5s;\n".formatted(appAddress, portB);
         return """
                 worker_processes 1;
+                worker_shutdown_timeout 10s;
                 error_log /dev/stderr warn;
                 events { worker_connections 1024; }
                 http {
@@ -246,8 +248,36 @@ class NginxFailoverE2eTest {
      * lúc A đóng cổng nghe có thể nhận 502: kết nối đã bắt tay xong còn nằm trong hàng đợi của nhân hệ điều hành thì bị
      * reset khi cổng đóng, sau khi Nginx đã gửi request (đo được khoảng một lần trong vài lần tắt, ADR-0006).
      */
+    /**
+     * WebSocket qua Nginx (B8, ADR-0010): bắt tay được nâng cấp, sự kiện của một PATCH tới phiên qua Nginx. Một phiên mở
+     * không giữ worker cũ mãi sau khi nạp lại cấu hình ({@code worker_shutdown_timeout}): lượt khởi động lại cuốn chiếu
+     * chờ worker cũ thoát nên sẽ bị kẹt; client bị cắt thì nối lại qua worker mới.
+     */
     @Test
     @Order(5)
+    void webSocketsWorkThroughNginxAndNeverHoldBackAReload() throws Exception {
+        String token = login();
+        String id = createDiagram(token);
+        URI ws = URI.create(base.replaceFirst("^http", "ws") + "/api/v1/ws");
+        Map<String, String> auth = Map.of("Authorization", "Bearer " + token);
+        try (StompTestClient session = StompTestClient.connected(ws, auth)) {
+            session.follow(id);
+            HttpResponse<String> patched = send("PATCH", "/diagrams/" + id + "/content", token,
+                    obj("baseVersion", 1, "ops", JSON.readTree("[{\"op\":\"node.add\",\"node\":{\"id\":\"a\"}}]")));
+            assertThat(patched.statusCode()).as(patched.body()).isEqualTo(200);
+            assertThat(session.nextEvent().path("version").asInt()).isEqualTo(2);
+
+            reloadAndAwaitOldWorkersGone();
+
+            assertThat(session.closeCode()).isNotEqualTo(1000);
+        }
+        try (StompTestClient again = StompTestClient.connected(ws, auth)) {
+            again.follow(id);
+        }
+    }
+
+    @Test
+    @Order(6)
     void drainingAnInstanceInNginxThenStoppingItUnderLoadLosesNoRequest() throws Exception {
         AtomicBoolean running = new AtomicBoolean(true);
         Map<String, AtomicInteger> outcomes = new ConcurrentHashMap<>();
@@ -288,7 +318,7 @@ class NginxFailoverE2eTest {
     }
 
     @Test
-    @Order(6)
+    @Order(7)
     void withNoInstanceLeftNginxAnswersWithTheJsonErrorOfTheApi() throws Exception {
         String token = login();
         b.close();

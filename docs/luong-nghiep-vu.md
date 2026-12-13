@@ -13,6 +13,7 @@ Tài liệu này mô tả các luồng xử lý chính của DiagramIO. Xem [ki�
 9. [Đọc sơ đồ có cache và ETag](#9-đọc-sơ-đồ-có-cache-và-etag)
 10. [Cập nhật sơ đồ và đồng bộ cache](#10-cập-nhật-sơ-đồ-và-đồng-bộ-cache)
 11. [Đăng nhập khi có giới hạn tần suất](#11-đăng-nhập-khi-có-giới-hạn-tần-suất)
+12. [Cộng tác theo thao tác](#12-cộng-tác-theo-thao-tác)
 
 Trong các sơ đồ draw.io, ô xanh lá là điểm bắt đầu hoặc kết thúc thành công, ô xanh dương là bước xử lý, hình thoi vàng là điều kiện và ô đỏ là kết thúc bằng lỗi. Các file gốc nằm trong [diagrams](diagrams). Sơ đồ trình tự dùng Mermaid ngay trong tài liệu. Các đường dẫn viết gọn, bỏ tiền tố `/api/v1`. Phản hồi lỗi thông thường có các trường `timestamp`, `status`, `error`, `message` và `path`.
 
@@ -22,7 +23,8 @@ Trong các sơ đồ draw.io, ô xanh lá là điểm bắt đầu hoặc kết 
 | 401 | Chưa xác thực: không có JWT hoặc token chia sẻ hợp lệ, sai email/mật khẩu, refresh token không dùng được; bị từ chối trên một sơ đồ khi không có tài khoản lẫn link của sơ đồ đó |
 | 403 | Đã biết người gọi là ai (có tài khoản, hoặc có link của chính sơ đồ đó) nhưng không đủ quyền với sơ đồ |
 | 404 | Không tìm thấy sơ đồ, phiên bản, link, hoặc token chia sẻ đã bị thu hồi |
-| 409 | Xung đột: version sơ đồ đã thay đổi, email hoặc username đã tồn tại, tải file xuất khi job chưa xong hoặc đã lỗi |
+| 409 | Xung đột: version sơ đồ đã thay đổi (PUT), `baseVersion` của PATCH lớn hơn version hiện tại, email hoặc username đã tồn tại, tải file xuất khi job chưa xong hoặc đã lỗi |
+| 410 | Không bắt kịp được bằng nhật ký thao tác (`ops?since=`): có version do PUT hay khôi phục tạo ra, lô đã bị xóa khỏi nhật ký, hoặc quá nhiều; client tải lại sơ đồ |
 | 413 | Body lớn hơn giới hạn HTTP (mặc định 4 MB), bị chặn trước khi xác thực hoặc phân tích JSON |
 | 429 | Quá giới hạn tần suất: quá nhiều lần đăng nhập, đăng ký hay refresh token từ một địa chỉ, quá nhiều lần đăng nhập sai với một email, hoặc quá nhiều job xuất chưa xong; kèm `Retry-After` (số giây nên chờ) |
 | 503 | Tạm thời không phục vụ được một cách an toàn: quá nhiều phép băm mật khẩu đang chạy cùng lúc, hoặc không đổi được link chia sẻ vì cache dùng chung không phản hồi; kèm `Retry-After`, dữ liệu giữ nguyên |
@@ -279,3 +281,59 @@ sequenceDiagram
 - Địa chỉ client đã được xử lý bởi `TrustedProxyHeaderFilter`; header chuyển tiếp chỉ có hiệu lực từ proxy tin cậy. Đăng nhập và đăng ký dùng chung giới hạn theo địa chỉ, còn refresh dùng bộ đếm riêng.
 - Email chưa đăng ký vẫn mất một lượt, giống mật khẩu sai. Nếu truy vấn hoặc kiểm tra mật khẩu không thực hiện được, service hoàn lại lượt theo email.
 - Khi có Redis, các instance dùng chung bộ giới hạn. Nếu Redis không dùng được, mỗi instance vẫn áp dụng giới hạn trong JVM và vẫn giữ trần số phép băm chạy cùng lúc.
+
+## 12. Cộng tác theo thao tác
+
+Endpoint: `PATCH /diagrams/{id}/content` (sửa), `GET /diagrams/{id}/ops?since=` (bắt kịp), WebSocket STOMP tại `/ws` (theo dõi).
+
+Thay vì PUT cả sơ đồ, client gửi một lô thao tác trên từng phần tử. Server là nơi duy nhất quyết định thứ tự: các PATCH cùng sơ đồ xếp hàng sau khóa dòng, mỗi lần áp lên bản mới nhất. Hai người sửa hai phần tử khác nhau vì vậy không bao giờ nhận 409 ([ADR-0010](adr/0010-cong-tac-theo-thao-tac.md)).
+
+```mermaid
+sequenceDiagram
+    participant A as Người sửa
+    participant B as Người xem
+    participant S as API (instance 1)
+    participant T as API (instance 2)
+    participant DB as PostgreSQL
+    participant R as Redis
+    B->>T: CONNECT (JWT hoặc X-Share-Token)
+    T-->>B: CONNECTED
+    B->>T: SUBSCRIBE /topic/diagrams/{id}, receipt
+    T->>DB: kiểm tra quyền VIEW
+    T-->>B: RECEIPT (từ đây mọi sự kiện đều tới)
+    A->>S: PATCH /diagrams/{id}/content {baseVersion: 41, ops}
+    S->>DB: BEGIN; khóa dòng sơ đồ, kiểm tra quyền EDIT
+    S->>DB: đọc nội dung mới nhất, áp lô
+    S->>DB: UPDATE diagrams (version 42); INSERT diagram_ops; COMMIT
+    S-->>A: 200 {version: 42, applied, rejected}
+    S->>R: publish sự kiện (sau commit)
+    R-->>T: sự kiện
+    T-->>B: MESSAGE {type: ops, version: 42, ops}
+```
+
+- **Lô thao tác.**
+  - Có sáu thao tác: `node.add`, `node.update`, `node.remove` và ba thao tác tương ứng cho `edge`. Một lô có 1 tới 1.000 thao tác, áp lần lượt; lô sai cú pháp thì 400.
+  - Thao tác lên phần tử đã bị xóa hay không có thì chỉ thao tác đó bị từ chối (trả trong `rejected` kèm lý do), các thao tác khác vẫn được áp.
+  - Xóa node thì xóa luôn các edge nối vào nó. `id` và đầu nối của edge không đổi được: muốn nối lại thì xóa rồi thêm edge mới.
+  - Hai người sửa cùng một trường của một phần tử thì lần áp sau thắng.
+- **Quyền và phiên bản.**
+  - Quyền như PUT (`EDIT`): chủ sơ đồ, hoặc link quyền sửa.
+  - `baseVersion` là version client đang thấy. Cũ hơn vẫn được áp; lớn hơn version hiện tại thì 409.
+  - Không thao tác nào áp được thì không ghi gì, version giữ nguyên.
+  - Nội dung sau khi áp vượt 2 MB thì 400.
+- **Sự kiện.**
+  - Người theo dõi nhận `ops` (kèm các thao tác, trừ lô lớn hơn 64 KB), `replaced` (PUT, khôi phục phiên bản: tải lại sơ đồ) hoặc `deleted`.
+  - Version trong các sự kiện liên tiếp nhau. Client thấy hụt version thì gọi `GET /diagrams/{id}/ops?since=<version đang có>`; nhận 410 thì tải lại sơ đồ.
+  - `clientId` gửi trong PATCH được trả lại trong sự kiện, để client nhận ra thay đổi của chính mình.
+- **WebSocket.**
+  - Xác thực trong khung CONNECT (không có thì ERROR 401). SUBSCRIBE chỉ nhận `/topic/diagrams/{id}` và cần quyền xem (404, 401, 403 như HTTP); tối đa 16 sơ đồ mỗi kết nối.
+  - Client không gửi gì lên qua WebSocket (SEND bị từ chối): mọi lần sửa đi qua PATCH.
+  - Khung bị từ chối nhận ERROR có header `status` (mã HTTP), rồi kết nối bị đóng.
+- **Quyền của phiên mở lâu.**
+  - Link bị thu hồi thì phiên dùng link đó bị đóng ngay (ERROR 401). Sơ đồ thôi công khai thì phiên của người khác chủ bị đóng (403). Link đổi từ sửa sang xem thì phiên vẫn mở.
+  - Access token hết hạn thì phiên bị đóng; client nối lại bằng token mới.
+  - Trước mỗi sự kiện, phiên kiểm tra quyền quá 5 giây được kiểm tra lại.
+- **Nhiều instance.**
+  - Sự kiện đi giữa các instance qua Redis pub/sub. Redis lỗi thì client ở instance khác lỡ sự kiện và tự bắt kịp bằng `ops?since=`.
+  - Instance tắt thì đóng mọi phiên với mã 1001; client nối lại (qua Nginx sang instance khác) rồi bắt kịp.
+- **Nhật ký thao tác.** Mỗi sơ đồ giữ 500 lô gần nhất trong `diagram_ops`. PUT và khôi phục không ghi nhật ký, nên bắt kịp qua version của chúng nhận 410.

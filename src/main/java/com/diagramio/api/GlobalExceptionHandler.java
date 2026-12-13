@@ -4,6 +4,7 @@ import com.diagramio.api.dto.ErrorResponse;
 import com.diagramio.domain.exception.ConflictException;
 import com.diagramio.domain.exception.DomainException;
 import com.diagramio.domain.exception.ForbiddenException;
+import com.diagramio.domain.exception.GoneException;
 import com.diagramio.domain.exception.InvalidInputException;
 import com.diagramio.domain.exception.NotFoundException;
 import com.diagramio.domain.exception.ServiceUnavailableException;
@@ -121,6 +122,9 @@ public class GlobalExceptionHandler {
         }
         if (ex instanceof ConflictException) {
             return HttpStatus.CONFLICT;
+        }
+        if (ex instanceof GoneException) {
+            return HttpStatus.GONE;
         }
         if (ex instanceof InvalidInputException) {
             return HttpStatus.BAD_REQUEST;

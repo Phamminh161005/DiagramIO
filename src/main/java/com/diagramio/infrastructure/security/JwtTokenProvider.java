@@ -2,6 +2,7 @@ package com.diagramio.infrastructure.security;
 
 import com.diagramio.domain.auth.TokenIssuer;
 import com.diagramio.domain.user.User;
+import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -47,17 +48,33 @@ public class JwtTokenProvider implements TokenIssuer {
 
     /** Id người dùng nếu token hợp lệ (đúng chữ ký, chưa hết hạn); rỗng trong mọi trường hợp khác. */
     public Optional<UUID> parseUserId(String token) {
+        return parse(token).map(VerifiedToken::userId);
+    }
+
+    /**
+     * Id người dùng và thời điểm hết hạn nếu token hợp lệ; rỗng trong mọi trường hợp khác. Phiên WebSocket (B8) dùng
+     * thời điểm hết hạn để tự đóng khi token hết hạn.
+     */
+    public Optional<VerifiedToken> parse(String token) {
         try {
-            String subject = Jwts.parser()
+            Claims claims = Jwts.parser()
                     .verifyWith(key)
                     .clock(() -> Date.from(clock.instant()))
                     .build()
                     .parseSignedClaims(token)
-                    .getPayload()
-                    .getSubject();
-            return Optional.of(UUID.fromString(subject));
+                    .getPayload();
+            if (claims.getSubject() == null) {
+                return Optional.empty();
+            }
+            Date expiration = claims.getExpiration();
+            return Optional.of(new VerifiedToken(UUID.fromString(claims.getSubject()),
+                    expiration == null ? null : expiration.toInstant()));
         } catch (JwtException | IllegalArgumentException e) {
             return Optional.empty();
         }
+    }
+
+    /** Access token đã kiểm tra: người dùng và thời điểm hết hạn (null nếu token không có hạn). */
+    public record VerifiedToken(UUID userId, Instant expiresAt) {
     }
 }

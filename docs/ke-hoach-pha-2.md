@@ -659,7 +659,8 @@ Báo cáo kết quả trình bày mọi bài toán theo cùng một khung: kịc
   - [x] Số đo trên Kaggle (ma trận `b7`, [kết quả](pha-2/ket-qua.md#11-b7-lưu-phiên-bản-theo-nội-dung)): WH giảm 15% dung lượng (QA-ST1 chưa đạt mục tiêu 50%), W3 có p95 lưu phiên bản tăng 28% (CSDL băm các sơ đồ ghi trước B7 ở mỗi lần snapshot; đã sửa bằng migration V8, ADR-0009 mục 7), khôi phục và xem phiên bản nằm trong khoảng dao động của mốc cũ. Migration V7 mất 46,9 giây trên 148.345 phiên bản.
 
 **Could**
-- [ ] B8: PATCH thao tác, WebSocket + STOMP, Redis pub/sub, `diagram_ops`, test hội tụ, W4
+- [x] B8: thao tác trên từng phần tử qua `PATCH .../content` (server sắp thứ tự trong một transaction có khóa dòng), nhật ký `diagram_ops` (migration V9) và 410 khi không bắt kịp được, sự kiện sau commit qua WebSocket STOMP và Redis pub/sub, quyền của phiên được kiểm lại khi đổi hay thu hồi link, test hội tụ, W4 và ma trận `b8` ([ADR-0010](adr/0010-cong-tac-theo-thao-tac.md), tag `v2.8-b8`)
+  - [ ] Số đo trên Kaggle (ma trận `b8`, [kết quả](pha-2/ket-qua.md#12-b8-cộng-tác-theo-thao-tác) mục 12). Máy dev, 20 người sửa: 409 của cách cũ 39,4% → 0%, lan truyền p95 1.032 → 37 ms
 
 **Kết thúc**
 - [ ] Lượt đo cuối C0 so với C-final trong cùng một phiên Kaggle

@@ -174,6 +174,19 @@ class SqlPerRequestE2eTest extends E2eTestBase {
         measure("DELETE /diagrams/{id}/shares/{sid}", "chủ sơ đồ", "", expect(204, 1, 0, 0, 1, 0, 2, 0),
                 delete(API + "/diagrams/" + id + "/shares/" + shareId).as(owner));
 
+        // ---- Cộng tác (B8): một transaction khóa dòng sơ đồ, đọc data, ghi data mới (version + 1) và ghi lô vào
+        // nhật ký (một câu: xóa lô quá cũ, thêm lô mới). Data đi qua app hai lần như PUT: đọc để áp, ghi kết quả
+        int current = getDiagram(owner, id).path("version").asInt();
+        Res patched = measure("PATCH /diagrams/{id}/content", "chủ sơ đồ", "1 thao tác, data 50 KB",
+                expect(200, 2, 1, 1, 0, 1, 1, 2), patchOps(owner, id, current, "n1"));
+        measure("PATCH /diagrams/{id}/content", "link edit", "X-Share-Token, không đăng nhập",
+                expect(200, 3, 1, 1, 0, 1, 2, 2),
+                patchOps(Actor.shareOnly(editToken), id, patched.json().path("version").asInt(), "n2"));
+        measure("PATCH /diagrams/{id}/content", "chủ sơ đồ", "không thao tác nào áp được, không ghi",
+                expect(200, 2, 0, 0, 0, 1, 1, 1), patchOps(owner, id, current, "missing"));
+        measure("GET /diagrams/{id}/ops?since=", "chủ sơ đồ", "2 lô", expect(200, 2, 0, 0, 0, 0, 2, 0),
+                get(API + "/diagrams/" + id + "/ops?since=" + current).as(owner));
+
         // ---- Xuất (B6): data được chép vào job ngay trong CSDL (INSERT ... SELECT), không đi qua app. Context này
         // không có worker, nên job ở lại hàng đợi
         Res export = measure("POST /diagrams/{id}/exports", "chủ sơ đồ", "data 50 KB, xếp vào hàng đợi",
@@ -217,6 +230,13 @@ class SqlPerRequestE2eTest extends E2eTestBase {
     private static Expect expect(int status, int selects, int inserts, int updates, int deletes, int commits,
                                  int connections, Integer dataTrips) {
         return new Expect(status, selects, inserts, updates, deletes, commits, connections, dataTrips);
+    }
+
+    /** Một thao tác nhỏ (dời node) lên sơ đồ đo. */
+    private Req patchOps(Actor actor, String id, int baseVersion, String nodeId) {
+        ObjectNode body = obj("baseVersion", baseVersion);
+        body.putArray("ops").addObject().put("op", "node.update").put("id", nodeId).putObject("set").put("x", 5);
+        return patch(API + "/diagrams/" + id + "/content").as(actor).json(body);
     }
 
     private Req putRequest(Actor actor, String id, int version, JsonNode data) {

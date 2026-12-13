@@ -12,6 +12,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterAll;
@@ -27,6 +29,8 @@ import org.testcontainers.containers.GenericContainer;
  * khi chạy sau load balancer. Nội dung sơ đồ (B2): ghi ở instance A thì instance B thấy sau độ trễ pub/sub (test cho
  * phép tới 3 giây, thực tế vài ms); Redis treo thì cả hai đọc thẳng CSDL và không bao giờ trả bản cũ. Quyền qua link
  * chia sẻ (B3, QA-SEC1): thu hồi hay hạ quyền ở A thì request ĐẦU TIÊN ở B đã bị từ chối, không có độ trễ nào.
+ * Cộng tác (B8): sự kiện của một sơ đồ tới mọi phiên WebSocket dù nối vào instance nào; thu hồi link hay chuyển sơ đồ
+ * sang riêng tư ở A đóng các phiên mất quyền ở B.
  */
 class TwoInstanceCacheE2eTest {
 
@@ -208,6 +212,85 @@ class TwoInstanceCacheE2eTest {
         await(() -> send(portA, "DELETE", revoke, token, null).statusCode(), status -> status == 204,
                 "revoke succeeds once Redis is back");
         assertThat(sendWithShare(portB, "GET", "/diagrams/" + id, shareToken, null).statusCode()).isEqualTo(401);
+    }
+
+    // ------------------------------------------------------------------ B8: cộng tác qua hai instance
+
+    @Test
+    void operationsAppliedOnOneInstanceReachSubscribersOnBoth() {
+        String token = login();
+        String id = createDiagram(token);
+        Map<String, String> auth = Map.of("Authorization", "Bearer " + token);
+        try (StompTestClient onA = StompTestClient.connected(portA, auth);
+             StompTestClient onB = StompTestClient.connected(portB, auth)) {
+            onA.follow(id);
+            onB.follow(id);
+
+            assertThat(patchOps(portA, token, id, 1, "[{\"op\":\"node.add\",\"node\":{\"id\":\"a\"}}]").statusCode())
+                    .isEqualTo(200);
+            assertThat(patchOps(portB, token, id, 2, "[{\"op\":\"node.add\",\"node\":{\"id\":\"b\"}}]").statusCode())
+                    .isEqualTo(200);
+
+            for (StompTestClient session : List.of(onA, onB)) {
+                JsonNode first = session.nextEvent();
+                JsonNode second = session.nextEvent();
+                assertThat(first.path("version").asInt()).isEqualTo(2);
+                assertThat(first.path("ops").get(0).path("node").path("id").asText()).isEqualTo("a");
+                assertThat(second.path("version").asInt()).isEqualTo(3);
+                assertThat(second.path("ops").get(0).path("node").path("id").asText()).isEqualTo("b");
+            }
+        }
+    }
+
+    @Test
+    void revokingALinkOnOneInstanceClosesItsSessionsOnTheOther() {
+        String token = login();
+        String id = createDiagram(token);
+        JsonNode share = createShare(portA, token, id, "view");
+        try (StompTestClient onB = StompTestClient.connected(portB,
+                Map.of("X-Share-Token", share.path("shareToken").asText()))) {
+            onB.follow(id);
+
+            assertThat(send(portA, "DELETE", "/diagrams/" + id + "/shares/" + share.path("id").asText(), token, null)
+                    .statusCode()).isEqualTo(204);
+
+            StompTestClient.Frame error = onB.await(f -> f.is("ERROR"));
+            assertThat(error.header("status")).isEqualTo("401");
+            assertThat(onB.closeCode()).isEqualTo(1002);
+        }
+    }
+
+    @Test
+    void makingADiagramPrivateOnOneInstanceClosesGuestSessionsOnTheOther() {
+        String token = login();
+        String readerToken = login();
+        String id = createDiagram(token);
+        assertThat(update(portA, token, id, 1, "Public", true).statusCode()).isEqualTo(200);
+        // B giữ thông tin quyền "công khai, version 2" trong cache
+        assertThat(get(portB, "/diagrams/" + id, readerToken).statusCode()).isEqualTo(200);
+        try (StompTestClient onB = StompTestClient.connected(portB, Map.of("Authorization", "Bearer " + readerToken))) {
+            onB.follow(id);
+
+            assertThat(update(portA, token, id, 2, "Private", false).statusCode()).isEqualTo(200);
+
+            // Sự kiện qua Redis có thể tới B trước khi cache của B được cập nhật: B đọc lại quyền không cũ hơn version 3
+            StompTestClient.Frame error = onB.await(f -> f.is("ERROR"));
+            assertThat(error.header("status")).isEqualTo("403");
+            assertThat(onB.pending()).noneMatch(f -> f.is("MESSAGE"));
+        }
+    }
+
+    private static HttpResponse<String> patchOps(int port, String token, String id, int baseVersion, String ops) {
+        return send(port, "PATCH", "/diagrams/" + id + "/content", token,
+                obj("baseVersion", baseVersion, "ops", parse(ops)));
+    }
+
+    private static JsonNode parse(String json) {
+        try {
+            return JSON.readTree(json);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
     }
 
     // ------------------------------------------------------------------ HTTP helpers

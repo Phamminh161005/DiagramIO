@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 import com.diagramio.domain.TransactionRunner;
 import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.access.ShareRole;
+import com.diagramio.domain.collab.DiagramEvent;
 import com.diagramio.domain.diagram.Diagram;
 import com.diagramio.domain.diagram.DiagramAccessInfo;
 import com.diagramio.domain.diagram.DiagramData;
@@ -27,6 +28,7 @@ import com.diagramio.domain.exception.OptimisticLockConflictException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -212,6 +214,24 @@ class DiagramVersionServiceTest {
     }
 
     @Test
+    void restorePublishesContentReplacedAfterTheTransaction() {
+        List<DiagramEvent> events = new ArrayList<>();
+        DiagramVersionService publishing = new DiagramVersionService(diagramRepository, versionRepository,
+                transactions, Clock.fixed(NOW, ZoneOffset.UTC), event -> {
+                    assertThat(transactions.active).as("published inside the transaction").isFalse();
+                    events.add(event);
+                });
+        UUID versionId = UUID.randomUUID();
+        when(versionRepository.findSummary(versionId, diagramId)).thenReturn(Optional.of(summary(versionId, 2)));
+        when(diagramRepository.restoreContent(diagramId, versionId, ownerId, NOW)).thenReturn(Optional.of(
+                new Diagram(diagramId, "Shop ERD", DiagramType.ERD, OLD_DATA, 6, false, ownerId, ownerId, NOW, NOW)));
+
+        publishing.restore(diagramId, versionId, Caller.user(ownerId));
+
+        assertThat(events).containsExactly(new DiagramEvent.ContentReplaced(diagramId, 6));
+    }
+
+    @Test
     void editShareCanRestore() {
         UUID versionId = UUID.randomUUID();
         when(versionRepository.findSummary(versionId, diagramId)).thenReturn(Optional.of(summary(versionId, 1)));
@@ -266,11 +286,17 @@ class DiagramVersionServiceTest {
     /** Chạy ngay trong luồng hiện tại và đếm số transaction đã mở. */
     private static final class RecordingTransactions implements TransactionRunner {
         int count;
+        boolean active;
 
         @Override
         public <T> T inTransaction(Supplier<T> work) {
             count++;
-            return work.get();
+            active = true;
+            try {
+                return work.get();
+            } finally {
+                active = false;
+            }
         }
     }
 }

@@ -4,6 +4,8 @@ import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.access.DiagramAccess;
 import com.diagramio.domain.access.Permission;
 import com.diagramio.domain.access.ShareRole;
+import com.diagramio.domain.collab.DiagramEvent;
+import com.diagramio.domain.collab.DiagramEventPublisher;
 import com.diagramio.domain.diagram.Diagram;
 import com.diagramio.domain.diagram.DiagramRepository;
 import com.diagramio.domain.exception.NotFoundException;
@@ -30,12 +32,23 @@ public class ShareService {
     private final DiagramShareRepository shareRepository;
     private final DiagramRepository diagramRepository;
     private final DiagramAccess access;
+    private final DiagramEventPublisher events;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public ShareService(DiagramShareRepository shareRepository, DiagramRepository diagramRepository) {
+        this(shareRepository, diagramRepository, DiagramEventPublisher.NONE);
+    }
+
+    /**
+     * @param events sự kiện "quyền đã đổi" sau khi đổi vai trò hay thu hồi link (B8): mọi instance kiểm tra lại ngay
+     *               các phiên WebSocket đang theo dõi sơ đồ
+     */
+    public ShareService(DiagramShareRepository shareRepository, DiagramRepository diagramRepository,
+                        DiagramEventPublisher events) {
         this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
         this.diagramRepository = Objects.requireNonNull(diagramRepository, "diagramRepository must not be null");
         this.access = new DiagramAccess(diagramRepository);
+        this.events = Objects.requireNonNull(events, "events must not be null");
     }
 
     /**
@@ -71,8 +84,10 @@ public class ShareService {
      */
     public DiagramShare updateShareRole(UUID diagramId, UUID shareId, ShareRole newRole, Caller caller) {
         access.require(diagramId, caller, Permission.MANAGE);
-        return shareRepository.updateRole(shareId, diagramId, newRole)
+        DiagramShare updated = shareRepository.updateRole(shareId, diagramId, newRole)
                 .orElseThrow(() -> new NotFoundException("Share link not found"));
+        events.publish(new DiagramEvent.AccessChanged(diagramId));
+        return updated;
     }
 
     /**
@@ -83,6 +98,8 @@ public class ShareService {
         if (shareRepository.deleteByIdAndDiagramId(shareId, diagramId).isEmpty()) {
             throw new NotFoundException("Share link not found");
         }
+        // Câu DELETE đã tự commit và token đã bị bỏ khỏi cache: phiên WebSocket dùng link này bị đóng ngay
+        events.publish(new DiagramEvent.AccessChanged(diagramId));
     }
 
     /**

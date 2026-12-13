@@ -26,6 +26,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -55,6 +56,9 @@ import org.testcontainers.containers.GenericContainer;
  * <p>Tắt có hai giai đoạn, test kiểm cả hai theo trạng thái thật của connector chứ không theo thời gian: cổng nghe đóng
  * trước ({@code ShutdownConfig}) và request trên kết nối đã nhận vẫn được phục vụ trong {@code accept-grace}; sau đó
  * Spring Boot tạm dừng connector và request mới trên kết nối cũ không được xử lý.
+ *
+ * <p>Phiên WebSocket (B8) mở suốt lúc chờ request, nhận sự kiện của request xong trong lúc đó, rồi bị đóng với 1001
+ * trước khi Tomcat dừng ({@code WebSocketConfig.PHASE}).
  */
 class GracefulShutdownE2eTest {
 
@@ -117,6 +121,9 @@ class GracefulShutdownE2eTest {
             HttpClient keepAlive = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
             assertThat(keepAlive.send(request(port, "GET", "/diagrams/" + other, token, null),
                     HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);   // kết nối được giữ lại
+            // Một phiên WebSocket theo dõi sơ đồ đang được PUT (B8)
+            StompTestClient session = StompTestClient.connected(port, Map.of("Authorization", "Bearer " + token));
+            session.follow(id);
 
             CompletableFuture<Void> shutdown = CompletableFuture.runAsync(app::close);
 
@@ -139,13 +146,19 @@ class GracefulShutdownE2eTest {
             assertThat(shutdown).isNotDone();
             assertThat(monitor.isRunning()).as("Redis monitor still running while requests drain").isTrue();
             assertThat(cache.localTrusted()).isTrue();
+            assertThat(session.isClosed()).as("WebSocket sessions stay open while requests drain").isFalse();
 
             lock.commit();   // nhả khóa: câu UPDATE chạy tiếp
 
             HttpResponse<String> response = put.get(20, TimeUnit.SECONDS);
             assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
             assertThat(JSON.readTree(response.body()).path("version").asInt()).isEqualTo(2);
+            // Sự kiện của request xong trong lúc tắt vẫn tới phiên (broker dừng sau bước chờ request), rồi phiên được
+            // đóng với 1001 (going away): client nối lại qua Nginx sang instance khác
+            assertThat(session.nextEvent("replaced").path("version").asInt()).isEqualTo(2);
             shutdown.get(20, TimeUnit.SECONDS);
+            assertThat(session.closeCode()).isEqualTo(1001);
+            session.close();
         }
 
         // Ghi xong trong lúc tắt vẫn tới được Redis: instance khác sẽ không đọc bản cũ còn trên đó
@@ -156,14 +169,27 @@ class GracefulShutdownE2eTest {
         assertThat(accepts(port)).isFalse();
     }
 
+    /**
+     * Không request nào đang chạy thì tắt ngay, kể cả khi còn phiên WebSocket mở (B8): kết nối đã nâng cấp lên
+     * WebSocket không phải request đang chạy, Tomcat không chờ nó; broker đóng phiên với 1001 trước khi Tomcat dừng.
+     */
     @Test
-    void anIdleInstanceStopsAtOnce() {
+    void anIdleInstanceStopsAtOnceAndClosesWebSocketSessionsAsGoingAway() throws Exception {
         ConfigurableApplicationContext app = instance();
-        long started = System.nanoTime();
+        int port = ((ServletWebServerApplicationContext) app).getWebServer().getPort();
+        String token = login(port);
+        String id = createDiagram(port, token);
+        try (StompTestClient session = StompTestClient.connected(port, Map.of("Authorization", "Bearer " + token))) {
+            session.follow(id);
+            long started = System.nanoTime();
 
-        app.close();
+            app.close();
 
-        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(10));
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(10));
+            assertThat(session.closeCode()).isEqualTo(1001);
+        } finally {
+            app.close();
+        }
         assertThatThrownBy(() -> app.getBean(DiagramCache.class)).isInstanceOf(IllegalStateException.class);
     }
 

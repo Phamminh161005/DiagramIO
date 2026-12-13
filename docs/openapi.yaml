@@ -24,6 +24,10 @@ tags:
 - description: Truy xuất sơ đồ công khai thông qua mã chia sẻ (Không yêu cầu đăng
     nhập)
   name: Public Sharing
+- description: "Sửa sơ đồ theo thao tác trên từng phần tử, bắt kịp thao tác đã lỡ\
+    . Sự kiện thời gian thực: WebSocket STOMP tại /api/v1/ws, gửi Authorization: Bearer\
+    \ <token> hoặc X-Share-Token trong khung CONNECT, rồi SUBSCRIBE /topic/diagrams/{id}."
+  name: Collaboration
 - description: "Đăng ký, đăng nhập, refresh token, đăng xuất"
   name: Auth
 - description: Tài khoản của người đang đăng nhập
@@ -546,6 +550,76 @@ paths:
       summary: Cập nhật sơ đồ
       tags:
       - Diagrams
+  /api/v1/diagrams/{id}/content:
+    patch:
+      description: "Owner hoặc người có link edit. Thao tác: node.add {node}, node.update\
+        \ {id, set, unset}, node.remove {id} (xóa luôn các edge nối vào), edge.add\
+        \ {edge: id, source, target}, edge.update {id, set, unset}, edge.remove {id}.\
+        \ Áp lần lượt lên bản mới nhất, version tăng 1; hai người sửa hai phần tử\
+        \ khác nhau không bao giờ nhận 409, sửa cùng một trường thì lần áp sau thắ\
+        ng. Thao tác lên phần tử không còn (hay add trùng id) chỉ bị từ chối riêng\
+        \ nó, trong rejected. Thao tác sai cấu trúc, hay nội dung sau khi áp vượt\
+        \ 2 MB: 400, không ghi gì."
+      operationId: applyOperations
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApplyOperationsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApplyOperationsResponse"
+          description: Đã áp; ETag là của version mới
+          headers:
+            ETag:
+              description: W/"<version>"
+              schema:
+                type: string
+              style: simple
+        "400":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Thao tác sai cấu trúc, hoặc sơ đồ sau khi áp vượt 2 MB"
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Chưa đăng nhập và không có link
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không đủ quyền với sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không tìm thấy sơ đồ
+        "409":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: baseVersion lớn hơn version hiện tại
+      summary: Sửa sơ đồ bằng một lô thao tác
+      tags:
+      - Collaboration
   /api/v1/diagrams/{id}/export:
     get:
       description: "Chỉ bật khi diagramio.export.mode=sync: vẽ trong luồng xử lý request,\
@@ -681,6 +755,70 @@ paths:
       summary: Yêu cầu xuất sơ đồ (bất đồng bộ)
       tags:
       - Export
+  /api/v1/diagrams/{id}/ops:
+    get:
+      description: "Owner hoặc người có link (view/edit), hay tài khoản bất kỳ vớ\
+        i sơ đồ công khai; khách vô danh 401 kể cả với sơ đồ công khai (như WebSocket,\
+        \ lịch sử phiên bản). Cho client lỡ sự kiện (thấy version nhảy cóc) bắt kị\
+        p: áp các lô theo thứ tự là tới version hiện tại. 410 khi không bắt kịp đư\
+        ợc bằng nhật ký (có PUT hay khôi phục ở giữa, lô đã quá cũ, hoặc tổng dung\
+        \ lượng lớn hơn cả sơ đồ): tải lại sơ đồ."
+      operationId: operationsSince
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Version client đang có
+        example: 41
+        in: query
+        name: since
+        required: true
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/OperationsSinceResponse"
+          description: "Các lô thao tác sau since, theo thứ tự version"
+        "400":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: since âm hoặc lớn hơn version hiện tại
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Chưa đăng nhập và không có link
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không đủ quyền với sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không tìm thấy sơ đồ
+        "410":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Không bắt kịp được bằng nhật ký, tải lại sơ đồ"
+      summary: Các thao tác sau một version
+      tags:
+      - Collaboration
   /api/v1/diagrams/{id}/shares:
     get:
       description: Chỉ chủ sở hữu (Owner) mới có quyền truy cập.
@@ -1325,6 +1463,73 @@ paths:
       - Users
 components:
   schemas:
+    ApplyOperationsRequest:
+      type: object
+      properties:
+        baseVersion:
+          type: integer
+          format: int32
+          description: Version của sơ đồ client đang thấy. Cũ hơn version hiện tại
+            vẫn được áp (thao tác nhắm vào từng phần tử); lớn hơn thì 409.
+          example: 41
+        clientId:
+          type: string
+          description: "Id client tự đặt, được gửi kèm sự kiện để client nhận ra thao\
+            \ tác của chính mình"
+          example: tab-3f2a
+          maxLength: 64
+          minLength: 1
+        ops:
+          type: array
+          description: "1 tới 1000 thao tác, áp lần lượt"
+          example:
+          - op: node.update
+            id: n7
+            set:
+              x: 320
+      required:
+      - baseVersion
+      - ops
+    ApplyOperationsResponse:
+      type: object
+      properties:
+        applied:
+          type: array
+          description: Chỉ số các thao tác đã áp
+          example:
+          - 0
+          - 2
+          items:
+            type: integer
+            format: int32
+        rejected:
+          type: array
+          items:
+            $ref: "#/components/schemas/RejectedOperation"
+        version:
+          type: integer
+          format: int32
+          description: Version sau khi áp; bằng version cũ nếu không thao tác nào
+            áp được
+          example: 42
+    Batch:
+      type: object
+      properties:
+        actorId:
+          type: string
+          format: uuid
+        clientId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        ops:
+          type: array
+          description: "Các thao tác đã áp của lần PATCH, dạng như trong request"
+        version:
+          type: integer
+          format: int32
+          example: 44
     ChangePasswordRequest:
       type: object
       properties:
@@ -1555,6 +1760,18 @@ components:
         password:
           type: string
           minLength: 1
+    OperationsSinceResponse:
+      type: object
+      properties:
+        batches:
+          type: array
+          items:
+            $ref: "#/components/schemas/Batch"
+        version:
+          type: integer
+          format: int32
+          description: Version hiện tại của sơ đồ
+          example: 45
     PageResponseDiagramSummaryResponse:
       type: object
       properties:
@@ -1595,6 +1812,16 @@ components:
           type: string
           maxLength: 50
           minLength: 0
+    RejectedOperation:
+      type: object
+      properties:
+        index:
+          type: integer
+          format: int32
+          example: 1
+        reason:
+          type: string
+          example: node n3 does not exist
     RestoreVersionResponse:
       type: object
       properties:

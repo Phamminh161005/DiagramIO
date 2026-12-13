@@ -16,11 +16,13 @@ import static org.mockito.Mockito.when;
 
 import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.access.ShareRole;
+import com.diagramio.domain.collab.DiagramEvent;
 import com.diagramio.domain.exception.DiagramNotFoundException;
 import com.diagramio.domain.exception.ForbiddenException;
 import com.diagramio.domain.exception.InvalidInputException;
 import com.diagramio.domain.exception.OptimisticLockConflictException;
 import com.diagramio.domain.exception.UnauthorizedException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -347,6 +349,46 @@ class DiagramServiceTest {
 
         verify(repository).deleteById(id);
         verify(repository, never()).findById(any());
+    }
+
+    // ---- sự kiện cho người đang theo dõi sơ đồ (B8) ----
+
+    @Test
+    void updatePublishesContentReplacedWithTheStoredVersionAfterWriting() {
+        List<DiagramEvent> events = new ArrayList<>();
+        DiagramService publishing = new DiagramService(repository, events::add);
+        stubInfo(false, 3);
+        Diagram stored = new Diagram(id, "Updated", DiagramType.UML, NEW_DATA, 4, false, ownerId, ownerId, null, null);
+        when(repository.updateIfVersion(any(), eq(true))).thenReturn(Optional.of(stored));
+
+        publishing.updateDiagram(id, "Updated", DiagramType.UML, NEW_DATA, false, Caller.user(ownerId), 3);
+
+        assertEquals(List.of(new DiagramEvent.ContentReplaced(id, 4)), events);
+    }
+
+    @Test
+    void rejectedUpdatePublishesNothing() {
+        List<DiagramEvent> events = new ArrayList<>();
+        DiagramService publishing = new DiagramService(repository, events::add);
+        stubInfo(false, 3);
+        when(repository.updateIfVersion(any(), anyBoolean())).thenReturn(Optional.empty());
+
+        assertThrows(OptimisticLockConflictException.class, () -> publishing.updateDiagram(id, "Updated",
+                DiagramType.UML, NEW_DATA, false, Caller.user(ownerId), 3));
+
+        assertTrue(events.isEmpty());
+    }
+
+    @Test
+    void deletePublishesDeleted() {
+        List<DiagramEvent> events = new ArrayList<>();
+        DiagramService publishing = new DiagramService(repository, events::add);
+        stubInfo(false, 3);
+
+        publishing.deleteDiagram(id, Caller.user(ownerId));
+
+        verify(repository).deleteById(id);
+        assertEquals(List.of(new DiagramEvent.Deleted(id)), events);
     }
 
     private void stubInfo(boolean isPublic, int version) {

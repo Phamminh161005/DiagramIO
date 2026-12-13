@@ -31,7 +31,7 @@ public class CollaborationConfig {
         RedisDiagramEventChannel remote = cache.mode().usesRedis()
                 ? new RedisDiagramEventChannel(redis.getObject(), objectMapper, properties.subscribeRetry(), registry)
                 : null;
-        return new DiagramEventBus(remote, properties.eventQueue(), registry);
+        return new DiagramEventBus(remote, properties.eventQueue(), properties.reorderWait(), registry);
     }
 
     @Bean

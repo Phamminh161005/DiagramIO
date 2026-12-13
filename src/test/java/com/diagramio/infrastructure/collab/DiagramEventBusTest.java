@@ -10,6 +10,7 @@ import com.diagramio.domain.collab.DiagramEvent;
 import com.diagramio.domain.collab.DiagramEvent.AccessChanged;
 import com.diagramio.domain.collab.DiagramEvent.ContentReplaced;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -34,7 +35,11 @@ class DiagramEventBusTest {
     }
 
     private DiagramEventBus start(RedisDiagramEventChannel remote, int queueSize) {
-        bus = new DiagramEventBus(remote, queueSize, registry);
+        return start(remote, queueSize, Duration.ofMillis(100));
+    }
+
+    private DiagramEventBus start(RedisDiagramEventChannel remote, int queueSize, Duration reorderWait) {
+        bus = new DiagramEventBus(remote, queueSize, reorderWait, registry);
         bus.start();
         return bus;
     }
@@ -140,6 +145,69 @@ class DiagramEventBusTest {
         bus.stop();
         verify(remote).stop();
         assertThat(bus.isRunning()).isFalse();
+    }
+
+    @Test
+    void anEventFromAnotherInstanceThatArrivesLateStillReachesSessionsBeforeTheNewerLocalOne() throws Exception {
+        // Thời gian chờ dài để test không phụ thuộc tốc độ máy: v2 tới ngay sau v3
+        start(null, 10, Duration.ofSeconds(10));
+        List<Integer> versions = new CopyOnWriteArrayList<>();
+        CountDownLatch done = new CountDownLatch(3);
+        bus.addListener(event -> {
+            versions.add(((ContentReplaced) event).version());
+            done.countDown();
+        });
+
+        bus.publish(replaced(1));   // PATCH ở instance này
+        bus.publish(replaced(3));   // PATCH kế tiếp, cũng ở instance này
+        bus.receive(replaced(2));   // PATCH ở giữa, ở instance khác, tới qua Redis sau cùng
+
+        assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(versions).containsExactly(1, 2, 3);
+        assertThat(count("held")).isEqualTo(1);
+        assertThat(count("missed")).isZero();
+    }
+
+    @Test
+    void aVersionThatNeverArrivesIsSkippedAfterTheWait() throws Exception {
+        start(null, 10, Duration.ofMillis(50));
+        List<Integer> versions = new CopyOnWriteArrayList<>();
+        CountDownLatch done = new CountDownLatch(2);
+        bus.addListener(event -> {
+            versions.add(((ContentReplaced) event).version());
+            done.countDown();
+        });
+
+        long start = System.nanoTime();
+        bus.publish(replaced(1));
+        bus.publish(replaced(3));   // v2 mất (ví dụ Redis lỗi ở instance kia)
+
+        assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)).isGreaterThanOrEqualTo(50);
+        assertThat(versions).containsExactly(1, 3);
+        assertThat(count("missed")).isEqualTo(1);
+
+        bus.receive(replaced(2));   // tới quá muộn: bỏ, các phiên đã bắt kịp bằng ops?since
+        bus.stop();
+        assertThat(versions).containsExactly(1, 3);
+        assertThat(count("late")).isEqualTo(1);
+    }
+
+    @Test
+    void zeroWaitKeepsTheOrderOfArrival() throws Exception {
+        start(null, 10, Duration.ZERO);
+        List<Integer> versions = new CopyOnWriteArrayList<>();
+        CountDownLatch done = new CountDownLatch(2);
+        bus.addListener(event -> {
+            versions.add(((ContentReplaced) event).version());
+            done.countDown();
+        });
+
+        bus.publish(replaced(2));
+        bus.receive(replaced(1));
+
+        assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(versions).containsExactly(2, 1);
     }
 
     @Test

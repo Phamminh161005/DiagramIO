@@ -1,0 +1,3 @@
+C0 v2.0-m0 15f23569342c48f818ae3b38489420a5ec1f9814 --spring.datasource.hikari.maximum-pool-size=12
+Cf v2.8.1 62115a87c9aac32b3f7907391da763721e098488 --diagramio.cache.mode=two-level
+Cf3h v2.8.1 62115a87c9aac32b3f7907391da763721e098488 --diagramio.cache.mode=two-level

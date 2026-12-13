@@ -2,7 +2,7 @@
 
 Tài liệu này dành cho thành viên nhận làm tiếp pha 2 mà không theo dõi các phiên làm việc trước. Đọc xong phải biết: cái gì đã xong, cái gì còn thiếu, làm từng việc theo các bước nào, làm xong thì cần nộp lại những gì.
 
-- Cập nhật ngày 13/12/2026 sau phiên Kaggle `b8` và bản sửa `v2.8.1` (sự kiện cộng tác theo thứ tự version). Việc bắt buộc tiếp theo là lượt đo cuối (việc 3) với C-final = `v2.8.1`.
+- Cập nhật ngày 14/12/2026 sau phiên Kaggle cuối `20261213-135759-final` (C-final = `v2.8.1`). Việc đo tổng và đồng bộ tài liệu đã hoàn tất; notebook Kaggle vẫn cần được công khai để thêm liên kết bàn giao.
 - Repo làm việc: [vietsosad/DiagramIO_16](https://github.com/vietsosad/DiagramIO_16) (bản fork). Không mở PR vào repo gốc `Phamminh161005/DiagramIO`.
 - Khi xong một việc trong danh sách, cập nhật lại tài liệu này: đánh dấu việc đã xong, ghi link tới kết quả.
 
@@ -60,9 +60,9 @@ Những gì còn thiếu so với [checklist của kế hoạch](ke-hoach-pha-2.
 - [x] `ArchitectureTest` mở rộng; `AGENTS.md` cập nhật quy tắc pha 2. Xem [quy tắc](../AGENTS.md#architecture) và [kiểm thử](../src/test/java/com/diagramio/ArchitectureTest.java).
 - [x] B8: code, test, tài liệu (tag `v2.8-b8`, ADR-0010).
 - [x] Phiên Kaggle `b8` và bản sửa `v2.8.1` ([việc 6](#việc-6-b8-cộng-tác-theo-thao-tác-phiên-kaggle-b8-đã-xong), [kết quả B8](pha-2/ket-qua.md#124-phiên-kaggle-b8)).
-- [ ] Lượt đo cuối C0 so với C-final trong cùng một phiên Kaggle.
-- [ ] Tài liệu kết thúc: `docs/pha-2/kien-truc.md`, luồng 9-12 trong `luong-nghiep-vu.md` và `openapi.yaml` đã có tới B8; còn README mục Pha 2 (bảng kết quả tổng) sau lượt đo cuối, và rà chéo.
-- [ ] Notebook Kaggle công khai, link trong README.
+- [x] Lượt đo cuối C0 so với C-final trong cùng phiên Kaggle: [`20261213-135759-final`](../bench/results/20261213-135759-final/report.md); tổng hợp ở [ket-qua mục 13](pha-2/ket-qua.md#13-lượt-đo-tổng-cuối-c0--c-final). Các cảnh báo và kết quả không đạt được giữ nguyên.
+- [x] Đồng bộ tài liệu kết thúc pha 2: `ket-qua.md`, ADR-0006/0009/0010, rà soát kiến trúc, luồng nghiệp vụ, OpenAPI và README. Bảng tổng ở README mục 7; đối chiếu phạm vi/điểm QA ở mục 13 của kết quả.
+- [x] Notebook Kaggle công khai: [notebookb7 – Output](https://www.kaggle.com/code/toannguyvn18/notebookb7/output), link đã thêm vào README và `ket-qua.md`.
 - [ ] Tùy chọn: `b6r`, `tune`; `guestId` và presence của B8.
 
 ## 2. Chuẩn bị môi trường
@@ -163,7 +163,7 @@ Khi cần chạy lại, import [notebook benchmark](../bench/kaggle/diagramio-be
 
 **Xong khi:** `./mvnw verify` xanh; checklist đã đánh dấu.
 
-### Việc 3. Lượt đo cuối C0 so với C-final
+### Việc 3. Lượt đo cuối C0 so với C-final (đã xong)
 
 **Mục tiêu.** Kết quả tổng của pha 2: C0 (pha 1 + phần đo, tag `v2.0-m0`) so với C-final (mọi cải tiến) trên W1, W2, W3, đo trong **cùng một phiên Kaggle** ([kế hoạch mục 3.7](ke-hoach-pha-2.md#37-các-phép-so-sánh), hàng "Tổng"). Thêm số cho hai chỗ sửa của B4 chưa đo trên 3 instance: chờ JVM ấm khi khởi động lại cuốn chiếu, heap riêng cho mỗi instance ([ket-qua mục 8.5](pha-2/ket-qua.md#85-kiểm-lại-ba-chỗ-sửa)).
 
@@ -223,13 +223,15 @@ Bàn với nhóm và ghi quyết định vào ket-qua trước khi chạy: đổ
    - Mục 5: bảng QA cuối cùng (mọi QA-*, đạt, đạt một phần, không đạt, kèm lý do).
    - Kế hoạch mục 9, README mục 7 và mục 6 (bảng kết quả).
 
-**Xong khi:** có phiên `final` trong `bench/results/`; ket-qua có mục kết quả tổng và bảng QA cuối; mục "Lượt đo cuối" của checklist đã đánh dấu.
+**Kết quả:** phiên [`20261213-135759-final`](../bench/results/20261213-135759-final/report.md) dùng `v2.8.1`, có W1–W3, W3 sau V8, W4 trên 3 instance, W7 và W7r. Kết quả tổng, QA cuối và các cảnh báo được ghi ở [ket-qua mục 13](pha-2/ket-qua.md#13-lượt-đo-tổng-cuối-c0--c-final). W7r không ổn định lại trong cửa sổ đo; mục tiêu QA-C1 không đạt ở W4 50 người.
+
+**Xong khi:** hoàn tất; giữ phiên đo và kết quả ở `bench/results/20261213-135759-final/`.
 
 ### Việc 4. Tài liệu kết thúc pha 2
 
 **Mục tiêu.** Đủ các sản phẩm bàn giao ở [kế hoạch mục 7](ke-hoach-pha-2.md#7-sản-phẩm-bàn-giao).
 
-**4.1. [docs/pha-2/kien-truc.md](pha-2/kien-truc.md)** (đã có, tới B8; rà lại sau lượt đo cuối). Vẽ bằng Mermaid trong markdown (GitHub hiển thị trực tiếp; `luong-nghiep-vu.md` mục 8 đã dùng). Nội dung:
+**4.1. [docs/pha-2/kien-truc.md](pha-2/kien-truc.md)** (đã rà lại sau lượt đo cuối; kiến trúc `v2.8.1` và thứ tự sự kiện đã có). Vẽ bằng Mermaid trong markdown (GitHub hiển thị trực tiếp; `luong-nghiep-vu.md` mục 8 đã dùng). Nội dung:
 
 - **C4 mức Context và Container, trước và sau.** Trước (pha 1): client → Spring Boot (một tiến trình) → PostgreSQL. Sau: client → Nginx → N instance API (Caffeine L1) → PostgreSQL, Redis (L2, pub/sub hủy L1, bucket giới hạn tần suất, cache token); worker xuất sơ đồ (cùng jar, profile `worker`) → PostgreSQL (`export_jobs`, `LISTEN/NOTIFY`); cổng quản trị 9090 (Actuator `health`, `prometheus`) chỉ trên `127.0.0.1`.
 - **C4 mức Component của API:** 3 tầng `api` → `domain` → `infrastructure`, `config` nối dây; các port của domain và adapter của chúng. Bảng port và adapter đã có ở [kế hoạch mục 4.3](ke-hoach-pha-2.md#43-port-và-adapter-mới): sửa theo tên lớp thật trong code (ví dụ `CachingDiagramRepository`, `CachingDiagramVersionRepository`, `CachingShareRepository`, `BoundedPasswordHasher`, `RedisRateLimiter` với `LocalRateLimiter` dự phòng, `ExportJobRepository`).
@@ -237,7 +239,7 @@ Bàn với nhóm và ghi quyết định vào ket-qua trước khi chạy: đổ
 - **Sequence các luồng mới:** đọc sơ đồ có cache và ETag/304; ghi (UPDATE có điều kiện, cache ghi sau commit, hủy L1 qua pub/sub); tra token link chia sẻ có cache (dấu "đang đổi" trước khi đổi link); đăng nhập qua giới hạn tần suất và bulkhead; refresh token và thu hồi cả họ khi dùng lại; snapshot và khôi phục với `diagram_contents` (một câu lệnh CTE); xuất sơ đồ (claim, lease, fencing); tắt êm và khởi động lại cuốn chiếu.
 - Mỗi sơ đồ một hai câu giải thích và link tới ADR tương ứng. Không chép lại nội dung ADR.
 
-**4.2. [luong-nghiep-vu.md](luong-nghiep-vu.md).** Đã có 12 luồng (1-7 là file `.drawio.svg` trong `docs/diagrams/`, 8-12 là Mermaid); các luồng dưới đây đã thêm (9-11), luồng 12 là cộng tác của B8. Còn rà lại sau lượt đo cuối. Danh sách kế hoạch yêu cầu:
+**4.2. [luong-nghiep-vu.md](luong-nghiep-vu.md).** Đã rà lại sau lượt đo cuối. Tài liệu có 12 luồng (1-7 là file `.drawio.svg` trong `docs/diagrams/`, 8-12 là Mermaid), gồm luồng cộng tác B8 và thứ tự sự kiện `v2.8.1`. Danh sách kế hoạch yêu cầu:
 
 - "Đọc sơ đồ có cache và ETag" (L1 → L2 → CSDL; kiểm quyền trước khi trả 304).
 - "Cập nhật sơ đồ và cache" (UPDATE có điều kiện; sau commit ghi cache chỉ khi version mới hơn; tầng sàn version khi thấy bản cũ; tin hủy L1 tới các instance khác).
@@ -247,7 +249,7 @@ Bàn với nhóm và ghi quyết định vào ket-qua trước khi chạy: đổ
 
 Dùng Mermaid cho luồng mới cho thống nhất với mục 8; không cần vẽ lại 1-7.
 
-**4.3. [openapi.yaml](openapi.yaml).** Chạy app rồi xuất lại (`curl -o docs/openapi.yaml http://localhost:8080/v3/api-docs.yaml`); `git diff` phải trống nếu API không đổi. Kế hoạch nhắc mã 412: API hiện không dùng `If-Match` nên không trả 412 (PUT dùng `version` trong body, sai thì 409). Ghi điều này vào phần "khác kế hoạch" của ket-qua thay vì thêm 412.
+**4.3. [openapi.yaml](openapi.yaml).** Đã rà soát với API B8; đường dẫn PATCH, `ops?since=` và WebSocket STOMP khớp triển khai. Không đổi hợp đồng API trong lượt cuối nên không cần sinh lại file. API không dùng `If-Match`, do đó PUT dùng `version` trong body và trả 409 khi lệch, không trả 412.
 
 **4.4. README.**
 
@@ -257,14 +259,16 @@ Dùng Mermaid cho luồng mới cho thống nhất với mục 8; không cần v
 
 **4.5. Rà soát chéo.** Một người không viết tài liệu đọc lại toàn bộ: số liệu ở README, ket-qua, ADR phải khớp nhau và khớp `summary.csv`; mọi link mở được (đặc biệt link tới tiêu đề có dấu).
 
-**Xong khi:** mục "`ket-qua.md`, các ADR, `kien-truc.md`, `luong-nghiep-vu.md`, `openapi.yaml`, README mục Pha 2" của checklist đã đánh dấu.
+**Kết quả:** cập nhật kết quả tổng và QA; rà soát tài liệu kiến trúc, luồng, OpenAPI và README đã đồng bộ với `v2.8.1` và phiên cuối. Còn việc công khai notebook được theo dõi riêng ở Việc 5.
+
+**Xong khi:** hoàn tất.
 
 ### Việc 5. Notebook Kaggle công khai
 
 1. Dùng chính notebook của phiên `final` (việc 3): ô đầu đã có `REF`, `MATRIX`, kết quả ở tab Output.
 2. Trước khi công khai, mở log trong Output và kiểm: không có mật khẩu hay token thật. Bộ đo chỉ dùng tài khoản sinh ra và `JWT_SECRET` riêng cho bộ đo (`bench/kaggle/env.sh`); thấy giá trị khác thì dừng lại hỏi nhóm.
-3. **Share → Public**. Lấy link.
-4. Thêm link vào README (mục 6 hoặc mục 7) và ket-qua mục 2 (dòng của phiên `final`). Đánh dấu mục cuối của checklist.
+3. [x] **Share → Public**. Notebook [`notebookb7`](https://www.kaggle.com/code/toannguyvn18/notebookb7/output) đã được chủ notebook công khai.
+4. [x] Thêm link vào README mục 7 và `ket-qua` mục 2 (dòng của phiên `final`).
 
 ### Việc 6. B8: cộng tác theo thao tác, phiên Kaggle `b8` (đã xong)
 
@@ -300,7 +304,9 @@ Mỗi việc dưới đây độc lập; chỉ làm khi các việc bắt buộc
 | B5: giới hạn tốc độ băm | QA-R1 chưa đạt: bulkhead giới hạn số phép băm cùng lúc, không giới hạn được dưới một lõi CPU ([ket-qua 9.2](pha-2/ket-qua.md#92-w5-các-endpoint-khác-trong-lúc-bão-qa-r1)) | Thêm giới hạn số phép băm mỗi giây (token bucket trước `BoundedPasswordHasher`), đo lại bằng `b5`; ADR-0007 thêm mục | 2-3 ngày |
 | B7: lưu delta | QA-ST1 không đạt vì khử trùng lặp chỉ gộp bản trùng hệt ([ADR-0009](adr/0009-luu-phien-ban-theo-noi-dung.md), "Hướng tiếp") | Lưu delta với một bản đầy đủ sau mỗi k phiên bản (k = 10: khoảng 20% dung lượng hiện nay). Đổi lại, đọc và khôi phục phải dựng JSON trong app, trái quy tắc "copy `data` trong CSDL": cần ADR mới và đo lại W3 | 1-2 tuần |
 
-### Việc 8. Báo cáo cuối và slide
+### Việc 8. Báo cáo cuối và slide (đã xong)
+
+**Trạng thái:** báo cáo cuối và slide đã hoàn thành dựa trên phiên [`20261213-135759-final`](../bench/results/20261213-135759-final/report.md); kết quả không đạt và giới hạn phép đo được trình bày rõ. Báo cáo chi tiết ở [ket-qua mục 13](pha-2/ket-qua.md#13-lượt-đo-tổng-cuối-c0--c-final), slide PowerPoint ở [output/bao-cao-pha-2-kaggle-final.pptx](pha-2/output/bao-cao-pha-2-kaggle-final.pptx).
 
 - Khung cho mỗi bài toán (kế hoạch mục 7): kịch bản chất lượng → số liệu trước → thay đổi → số liệu sau → **vì sao** (chỉ số phía server: CPU từng tiến trình, SQL mỗi request, hit ratio, GC) → đánh đổi và giới hạn.
 - Kết quả âm và mục tiêu không đạt vẫn trình bày, kèm giải thích: QA-S1 (B4), QA-R1 (B5), QA-P4 (B6), QA-ST1 (B7). Đó cũng là kết luận kiến trúc.

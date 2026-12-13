@@ -665,9 +665,9 @@ Báo cáo kết quả trình bày mọi bài toán theo cùng một khung: kịc
   - [ ] Tùy chọn: danh tính khách và presence (mục 4 của B8); gộp các lần sửa cùng một sơ đồ (mục 5)
 
 **Kết thúc**
-- [ ] Lượt đo cuối C0 so với C-final trong cùng một phiên Kaggle
-- [ ] `ket-qua.md`, các ADR, `kien-truc.md`, `luong-nghiep-vu.md`, `openapi.yaml`, README mục Pha 2
-- [ ] Notebook Kaggle công khai, link trong README
+- [x] Lượt đo cuối C0 so với C-final trong cùng một phiên Kaggle: [`20261213-135759-final`](../bench/results/20261213-135759-final/report.md); kết quả tổng và QA ở [ket-qua mục 13](pha-2/ket-qua.md#13-lượt-đo-tổng-cuối-c0--c-final)
+- [x] `ket-qua.md`, các ADR liên quan, `kien-truc.md`, `luong-nghiep-vu.md`, `openapi.yaml`, README mục Pha 2 đã được rà soát, đồng bộ với phiên cuối
+- [x] Notebook Kaggle công khai, link trong [README mục 7](../README.md#7-pha-2-tiến-độ-và-kết-quả) và [ket-qua mục 2](pha-2/ket-qua.md#2-phương-pháp-và-các-phiên-đo): [notebookb7 – Output](https://www.kaggle.com/code/toannguyvn18/notebookb7/output)
 
 ## Phụ lục A. Mẫu ADR
 

@@ -1,6 +1,6 @@
 # ADR-0009: Lưu nội dung phiên bản một lần cho mỗi sơ đồ, khóa bằng SHA-256 (B7)
 
-- Trạng thái: Đã triển khai và đo trên Kaggle. WH giảm 15% dung lượng, dưới mục tiêu giảm 50% của QA-ST1. W3 có p95 lưu phiên bản tăng 28%: nguyên nhân là CSDL phải băm các sơ đồ ghi trước B7 ở mỗi lần snapshot, đã sửa bằng migration V8 (mục 7), số đo lại ở lượt đo cuối. [Kết quả B7](../pha-2/ket-qua.md#11-b7-lưu-phiên-bản-theo-nội-dung)
+- Trạng thái: Đã triển khai và đo trên Kaggle. WH giảm 15% dung lượng, dưới mục tiêu giảm 50% của QA-ST1. Sau V8, W3 cuối đo p95 snapshot 50,9 ms; so với 60,2 ms ở b7 nhưng là hai phiên khác nhau, không cô lập riêng tác động V8. [Kết quả B7 và lượt cuối](../pha-2/ket-qua.md#132-b7-sau-migration-v8)
 - Mốc: B7 trong [kế hoạch pha 2](../ke-hoach-pha-2.md)
 - Phạm vi: thay đổi cách lưu, không đổi API; hai điểm khác kế hoạch (phạm vi khử trùng lặp, nén LZ4) ghi ở mục Quyết định
 - Liên quan: [ADR-0002](0002-toi-uu-truy-cap-du-lieu.md) (chép `data` ngay trong CSDL), [ADR-0003](0003-cache-hai-tang-etag.md) (cache phiên bản), [ADR-0006](0006-mo-rong-ngang-san-sang.md) (khởi động lại cuốn chiếu), [ADR-0001](0001-phuong-phap-do.md) (phương pháp đo)
@@ -98,7 +98,7 @@ Phiên `b7` cho thấy p95 lưu phiên bản trên W3 tăng 28% (47,0 → 60,2 m
 
 - `UPDATE diagrams SET content_hash = sha256(convert_to(data::text, 'UTF8')) WHERE content_hash IS NULL`, cùng cách tính V7 đã dùng cho các phiên bản, nên nội dung hiện tại trùng một phiên bản đã chuyển thì snapshot sau đó dùng lại nội dung đó.
 - Cột thành `NOT NULL`: quy tắc "không ghi `data` mà thiếu hash" do CSDL giữ, một đường ghi mới (B8) quên hash thì lỗi ngay thay vì chậm đi lặng lẽ. Snapshot bỏ nhánh `COALESCE(...)`.
-- Giá: đo trên máy dev 0,57 giây cho 1.000 sơ đồ (36 MB text, khoảng 15,7 ms mỗi MB kể cả ghi lại dòng), ước khoảng 25 giây cho 1.582 MB của dữ liệu chuẩn trên máy dev, chậm hơn trên Kaggle (lượt đo cuối ghi thời gian thật ở `template-*.txt`). UPDATE không đổi `data` nên giá trị ở TOAST được giữ nguyên, chỉ dòng chính được viết lại: bảng `diagrams` lớn thêm khoảng 12% (dòng chết) tới khi autovacuum dọn. Không đổi `version`, nên cache sơ đồ (không chứa hash) vẫn đúng.
+- Giá: đo trên máy dev 0,57 giây cho 1.000 sơ đồ (36 MB text, khoảng 15,7 ms mỗi MB kể cả ghi lại dòng), ước khoảng 25 giây cho 1.582 MB dữ liệu chuẩn trên máy dev. Lượt cuối áp dụng V4–V9 cùng nhau (81,1 giây tổng migration), nên không thể quy thời gian cho riêng V8. UPDATE không đổi `data` nên giá trị ở TOAST được giữ nguyên, chỉ dòng chính được viết lại: bảng `diagrams` lớn thêm khoảng 12% (dòng chết) tới khi autovacuum dọn. Không đổi `version`, nên cache sơ đồ (không chứa hash) vẫn đúng.
 - V8 tương thích với code của B7: mọi đường ghi của `v2.7-b7` đã đặt hash. Bộ đo nạp sơ đồ của dữ liệu chuẩn kèm hash khi schema có cột này (`prepare_data.sh`), để cấu hình B7 trở đi được đo như một CSDL đã nâng cấp.
 
 ## Các phương án đã cân nhắc

@@ -309,7 +309,7 @@ Các cấu hình so sánh (mỗi cấu hình là một tag, cấu hình bật/t�
 | C3, C4x1, C4x3, C4x3h | `v2.4.1` | B4 sau ba sửa đổi phiên `b4` cho thấy cần; C4x3h: 3 instance, mỗi instance heap 2 GB | `b4r` |
 | C4x1, C5, C5n2 | `v2.5-b5` | B5: một instance sau Nginx, cờ B5 tắt (C4x1) so với giới hạn tần suất cộng bulkhead 1 (C5) hoặc 2 (C5n2) phép băm cùng lúc; W5 = W2 cộng bão đăng nhập | `b5` |
 | C6s, C6, C6w2 | `v2.6-b6` | B6: một instance sau Nginx, xuất đồng bộ trong request (C6s) so với hàng đợi và 1 (C6) hoặc 2 (C6w2) worker; W6 = W2 cộng 30 yêu cầu xuất PNG sơ đồ lớn, W6k: giết một worker giữa chừng | `b6` |
-| C6, C6i, C6w2i | `v2.6.1` | B6 đo lại: worker hạ ưu tiên bằng `nice 10` (C6) so với SCHED_IDLE, 1 (C6i) hoặc 2 (C6w2i) worker | `b6r` |
+| C6, C6i, C6w2i | `v2.6.1` | B6 đo lại: worker `nice 10` so với SCHED_IDLE (1 hoặc 2 worker); C6i chỉ đạt QA-P4 1/2 lượt, C6w2i không đạt | [`b6r`](bench/results/20261214-124227-b6r/report.md) |
 | C6, C7, C7z | `v2.6.1`, `v2.7-b7` | B7: mỗi phiên bản một bản sao `data` (C6) so với lưu theo nội dung, nén pglz (C7) hoặc LZ4 (C7z, cấu hình của CSDL); WH = sinh lịch sử 1.000 sơ đồ × 50 lần sửa rồi lưu, kèm khôi phục | `b7` |
 | C7, C8, C8x3 | `v2.7.1`, `v2.8-b8` | B8: 20 và 50 người cùng sửa một sơ đồ (W4), đọc rồi PUT cả sơ đồ (C7) so với PATCH thao tác cộng WebSocket ở 1 (C8) hoặc 3 instance sau Nginx (C8x3) | `b8` |
 

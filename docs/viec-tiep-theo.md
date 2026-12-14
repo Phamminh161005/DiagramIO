@@ -63,7 +63,7 @@ Những gì còn thiếu so với [checklist của kế hoạch](ke-hoach-pha-2.
 - [x] Lượt đo cuối C0 so với C-final trong cùng phiên Kaggle: [`20261213-135759-final`](../bench/results/20261213-135759-final/report.md); tổng hợp ở [ket-qua mục 13](pha-2/ket-qua.md#13-lượt-đo-tổng-cuối-c0--c-final). Các cảnh báo và kết quả không đạt được giữ nguyên.
 - [x] Đồng bộ tài liệu kết thúc pha 2: `ket-qua.md`, ADR-0006/0009/0010, rà soát kiến trúc, luồng nghiệp vụ, OpenAPI và README. Bảng tổng ở README mục 7; đối chiếu phạm vi/điểm QA ở mục 13 của kết quả.
 - [x] Notebook Kaggle công khai: [notebookb7 – Output](https://www.kaggle.com/code/toannguyvn18/notebookb7/output), link đã thêm vào README và `ket-qua.md`.
-- [ ] Tùy chọn: `b6r`, `tune`; `guestId` và presence của B8.
+- [x] Tùy chọn: ma trận `b6r` đã chạy trên Kaggle ([kết quả và kết luận](pha-2/ket-qua.md#107-đo-lại-với-sched_idle-ma-trận-b6r-tùy-chọn)). `tune`, `guestId` và presence của B8 vẫn là tùy chọn chưa làm.
 
 ## 2. Chuẩn bị môi trường
 
@@ -298,7 +298,7 @@ Mỗi việc dưới đây độc lập; chỉ làm khi các việc bắt buộc
 
 | Việc | Vì sao | Cách làm | Thời gian |
 |---|---|---|---|
-| Ma trận `b6r` | B6 chưa đạt QA-P4 (+64% p95) vì worker chung CPU với API. Cần biết riêng lập lịch SCHED_IDLE kéo p95 về được bao nhiêu ([ket-qua 10.7](pha-2/ket-qua.md#107-đo-lại-với-sched_idle-ma-trận-b6r-tùy-chọn)) | Notebook `REF = "v2.6.1"` (hoặc `v2.7-b7`), `MATRIX = "b6r"`; điền ket-qua 10.7, ADR-0008 | 1 giờ |
+| Ma trận `b6r` | Đã hoàn tất: C6i giảm ảnh hưởng so với C6 cùng phiên nhưng chỉ QA-P4 1/2 lượt; C6w2i không đạt. Cần CPU riêng nếu muốn kiểm chứng ngưỡng 20% ([ket-qua 10.7](pha-2/ket-qua.md#107-đo-lại-với-sched_idle-ma-trận-b6r-tùy-chọn)) | [`20261214-124227-b6r`](../bench/results/20261214-124227-b6r/report.md); đã cập nhật `ket-qua.md` và ADR-0008 | Đã chạy |
 | Ma trận `tune` | Mục "Tinh chỉnh runtime" của checklist B1 chưa đánh dấu (pool Hikari 20, virtual threads) | `MATRIX = "tune"`; nếu không làm thì ghi lý do vào checklist (phiên `b3` đã cho thấy pool không phải nút thắt) | 1,5 giờ |
 | Ma trận `b4r` | Không cần theo điều kiện ban đầu vì lượt cuối đã có W7r trên 3 instance. W7r chưa chứng minh được ổn định lại; nếu cần kiểm tra tiếp thì đo lại trên `v2.8.1` trong điều kiện kiểm soát tải/Redis, không dùng ma trận cũ `v2.4.1` để kết luận cho bản cuối. | — | — |
 | B5: giới hạn tốc độ băm | QA-R1 chưa đạt: bulkhead giới hạn số phép băm cùng lúc, không giới hạn được dưới một lõi CPU ([ket-qua 9.2](pha-2/ket-qua.md#92-w5-các-endpoint-khác-trong-lúc-bão-qa-r1)) | Thêm giới hạn số phép băm mỗi giây (token bucket trước `BoundedPasswordHasher`), đo lại bằng `b5`; ADR-0007 thêm mục | 2-3 ngày |

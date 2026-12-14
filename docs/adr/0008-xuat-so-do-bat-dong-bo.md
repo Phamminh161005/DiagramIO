@@ -118,9 +118,12 @@ Phiên [`20261205-132054-b6`](../../bench/results/20261205-132054-b6/report.md) 
 - **QA-P4 đạt một phần**: 100% job xong, nhưng p95 tăng 64% thay vì tối đa 20%. Nguyên nhân là tranh CPU trên cùng máy: p95 cao hơn đúng trong lúc worker vẽ rồi về ngay khi hàng đợi rút hết; không phải GC của app hay kết nối CSDL.
 - **Competing consumers cần CPU riêng**: worker thứ hai không thêm năng lực (49 so với 48 job mỗi phút, mỗi lần vẽ lâu gấp đôi) mà làm API chậm hơn.
 
+### Đo lại với SCHED_IDLE (ma trận `b6r`)
+
+Phiên Kaggle [`20261214-124227-b6r`](../../bench/results/20261214-124227-b6r/report.md) so C6 (1 worker `nice 10`), C6i (1 worker `SCHED_IDLE`) và C6w2i (2 worker `SCHED_IDLE`), cùng W6, hai lần mỗi cấu hình. Cả sáu lượt hợp lệ theo bộ kiểm tra, 30/30 yêu cầu xuất mỗi lượt có file. C6i giảm p95 trong đợt xuất so với C6 cùng phiên (23,2 so với 26,5 ms), nhưng tăng trung vị vẫn là 29% và chỉ một trong hai lượt đạt giới hạn 20%. C6w2i tăng 84%, không đạt. Kết quả không làm thay đổi khuyến nghị cấp CPU riêng cho worker; SCHED_IDLE không đủ để tuyên bố API không bị ảnh hưởng.
+
 Hướng tiếp, theo thứ tự dễ làm:
-1. **SCHED_IDLE thay cho `nice`** (`chrt --idle`): tiến trình thường thức dậy thì giành CPU ngay, CPU chỉ chạy worker được tính là rảnh. Không chữa được phần hyper-thread và cache, nhưng bỏ được phần chờ worker chạy hết lượt. Bộ đo có sẵn (`WORKER_SCHED=idle`, ma trận `b6r`).
-2. **CPU riêng cho worker** (máy riêng, cpuset): cách tách thật, đổi lại phải có thêm CPU.
+1. **CPU riêng cho worker** (máy riêng, cpuset): cách tách thật; phép đo `b6r` cho thấy hạ ưu tiên SCHED_IDLE chưa đủ đạt QA-P4 ổn định, đổi lại phải có thêm CPU.
 3. **Bớt việc mỗi lần vẽ**: trần ảnh nhỏ hơn (`max-image-pixels`), mức nén PNG thấp hơn.
 4. **`Retry-After` theo vị trí trong hàng đợi** thay vì luôn 1 giây: bớt khoảng 14 lần hỏi mỗi giây của đợt xuất.
 5. **File ở object storage**, tải bằng URL ký sẵn, khi file lớn hơn hay số lần tải nhiều: app không phải đọc 1-2 MB `bytea` cho mỗi lần tải.

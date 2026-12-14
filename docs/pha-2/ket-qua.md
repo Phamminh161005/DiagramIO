@@ -173,7 +173,7 @@ W1 gần như toàn là ghi, nên cache L1 không giúp được (chênh lệch 
 | QA-P2 | W3: SQL mỗi request giảm ≥ 50%, p95 giảm | C1: SQL −31% (2,19 → 1,52); khối CSDL −84%; p95 156 → 97 ms (lần lặp C0 không quá tải). C2: SQL −58% so với C0 | **Đạt một phần với riêng B1** (số câu lệnh giảm 31%, lượng dữ liệu giảm 84%); B1 cộng B2 đạt |
 | QA-P3 | Danh sách, tìm kiếm p95 ≤ 50 ms, không đọc `data` | W2 400 req/s, C1: 7,6 / 25,7 / 15,0 ms; kế hoạch là quét index, không chạm `data` | **Đạt** |
 | QA-R1 | W5 (bão đăng nhập): p95 các endpoint khác tăng ≤ 20%; chặn sau 5 lần sai mỗi email | C5: đúng 5 lần sai được kiểm tra mỗi tài khoản; p95 16 → 31 ms (+106%), không lỗi. Không có B5: p95 15 ms → 10,5 s, 0,5% lỗi | **Đạt một phần**: chặn đúng 5 lần; p95 tăng gấp đôi thay vì sụp đổ, chưa tới mức 20% (mục 9.2) |
-| QA-P4 | W6 (30 yêu cầu xuất PNG sơ đồ lớn trong 10 giây): p95 các endpoint khác tăng ≤ 20%, 100% job xong | C6 (hàng đợi, 1 worker): p95 11,0 → 17,9 ms (+64%), 30/30 có file, kể cả khi giết worker giữa chừng. Đồng bộ (C6s): +2.040%, 20/30 có file, app hết heap | **Đạt một phần**: mọi job xong, API không sụp; p95 tăng 64% vì worker chung CPU với API (mục 10.5) |
+| QA-P4 | W6 (30 yêu cầu xuất PNG sơ đồ lớn trong 10 giây): p95 các endpoint khác tăng ≤ 20%, 100% job xong | `b6`: C6 p95 +64%, 30/30 file; `b6r`: C6 +94%, C6i (1 worker SCHED_IDLE) +29% (đạt 1/2 lượt), C6w2i +84%; cả ba 30/30 file mỗi lượt. C6s đồng bộ: +2.040%, 20/30 file, app hết heap | **Đạt một phần**: mọi job hàng đợi xong, nhưng không cấu hình nào đạt ổn định ngưỡng p95 20% trên CPU dùng chung (mục 10.5, 10.7) |
 | QA-ST1 | 1.000 sơ đồ × 50 phiên bản (mỗi lần sửa ~2%) kèm khôi phục, mục tiêu giảm dung lượng ≥ 50% | Kaggle WH: C6 550,7 MB → C7 468,0 MB (−15,0%), C7z 548,3 MB (−0,4%). C7 và C7z dùng lại nội dung cho 9.000 bản sao lưu. | **Không đạt.** Bản trùng chiếm 15,3% số phiên bản. Khử trùng lặp nguyên khối chỉ gộp các bản trùng hệt. [Mục 11.2](#112-dung-lượng-qa-st1) |
 | QA-C1 | W4 (mỗi người sửa một phần tử khác nhau): 409 gần bằng 0, lan truyền p95 ≤ 200 ms | Phiên cuối `v2.8.1`, 3 instance: 20 người, 0% 409, lan truyền p95 47 ms; 50 người, 0% 409, p95 232 ms và tải k6 chạm 0,87 CPU. Không thấy hụt/sai thứ tự ở client; server held 14, missed/late 0. | **Đạt tại tải mục tiêu 20 người; không đạt ngưỡng độ trễ ở tải stress 50 người.** Xem mục 13.4. |
 | QA-M1 | Domain không import thư viện mới; `ArchitectureTest` xanh | Xanh ở mọi commit | **Đạt** |
@@ -513,7 +513,15 @@ Bộ đo chạy app không có `-XX:+ExitOnOutOfMemoryError`. Image Docker của
 
 SCHED_IDLE là lớp lập lịch của Linux cho việc chỉ chạy khi CPU rảnh. Khác `nice`, tiến trình thường thức dậy thì giành CPU ngay khỏi tiến trình SCHED_IDLE, và một CPU chỉ đang chạy tiến trình SCHED_IDLE được tính là CPU rảnh khi kernel chọn chỗ cho tiến trình thường. Nó không chữa được phần hyper-thread và cache của mục 10.5, nhưng bỏ được phần "request phải chờ worker chạy hết lượt". Bộ đo đã có lựa chọn này (`WORKER_SCHED=idle`, `chrt --idle 0`, kiểm tra lại trên tiến trình thật sau khi khởi động). Ma trận `b6r` đo C6 (1 worker `nice 10`, làm mốc trong cùng phiên), C6i (1 worker SCHED_IDLE) và C6w2i (2 worker SCHED_IDLE) với cùng W6, mỗi phép đo 2 lần, khoảng 1 giờ.
 
-Đã chạy thử `b6r` trên máy dev (Docker trên Windows, dữ liệu scale 0,02, pha đo 150 giây). Đường SCHED_IDLE chạy đúng: cả 4 tiến trình worker được kiểm tra là SCHED_IDLE, mỗi lần chạy gửi đúng 30 yêu cầu xuất và cả 30 có file. Số đo thì dao động quá rộng để kết luận (p95 trong đợt xuất tăng +15% đến +100% với C6, +5% đến +38% với C6i, giữa hai lần lặp), vì máy dev còn chạy Windows bên dưới. Cần phiên Kaggle để có số so được.
+Phiên Kaggle [`20261214-124227-b6r`](../../bench/results/20261214-124227-b6r/report.md) đã chạy đủ sáu lượt (C6, C6i, C6w2i; mỗi cấu hình hai lần) trên cùng máy, dữ liệu và W6. Cả sáu lượt có trạng thái `ok`, mã thoát k6 bằng 0; báo cáo kiểm tra không thấy k6 bão hòa CPU, steal đáng kể, thiếu tốc độ đến, 409 ngoài dự kiến hay checkpoint giữa lượt. Mỗi lượt xuất đủ 30/30 file. C6i dùng một worker `SCHED_IDLE`; C6w2i dùng hai worker `SCHED_IDLE`, được xác nhận trong `meta.json`. Các lượt có iteration W2 bị bỏ trong khi có đợt xuất (C6i: 0/1.652; C6w2i: 173/144); đây là tác động tải được ghi nhận riêng trong QA-P4, không phải lượt bị loại theo kiểm tra hợp lệ của W6.
+
+| Cấu hình | Worker | p95 W2 trước → trong đợt xuất | Tăng p95 | Tăng theo ô 10 giây | Iteration W2 bỏ (r1/r2) | File | QA-P4 |
+|---|---|---:|---:|---:|---:|---:|---|
+| C6 | 1 `nice 10` | 13,7 → 26,5 ms | +94% | +78% | 0/0 | 30/30 mỗi lượt | Không đạt |
+| C6i | 1 `SCHED_IDLE` | 18,4 → 23,2 ms | +29% | +26% | 0/1.652 | 30/30 mỗi lượt | Đạt 1/2 lượt |
+| C6w2i | 2 `SCHED_IDLE` | 16,7 → 30,3 ms | +84% | +94% | 173/144 | 30/30 mỗi lượt | Không đạt |
+
+**Kết luận:** trong phép đo này, một worker `SCHED_IDLE` giảm mức tăng p95 so với C6 `nice 10`, nhưng vẫn vượt ngưỡng QA-P4 20% theo trung vị và chỉ đạt ngưỡng ở một trong hai lượt. Hai worker không cải thiện kết quả: p95 tăng mạnh hơn và độ trễ phía server cao hơn. Vì vậy `SCHED_IDLE` là phép đo đã hoàn thành, không phải giải pháp đủ để tuyên bố QA-P4 đạt. Cần cấp CPU riêng cho worker (máy hoặc cpuset khác với API) nếu muốn kiểm chứng mục tiêu ≤20%. Số C6 trong bảng này là đối chứng cùng phiên; không so trực tiếp mức +94% với +64% ở phiên `b6`, vì nền p95 và môi trường của các phiên khác nhau.
 
 ## 11. B7: lưu phiên bản theo nội dung
 
@@ -760,7 +768,7 @@ Không thấy client gap/order error ở cả hai mức. Với 50 người, Even
 
 - Điều tra thêm W7r nếu cần chứng minh mục tiêu phục hồi: lượt cuối đã chạy trên `v2.8.1` nhưng không ổn định trong cửa sổ đo, đồng thời có tải k6 cao và lỗi Redis; phép đo mới cần kiểm soát các yếu tố này.
 - Tùy chọn B8: gộp các lần sửa cùng một sơ đồ nếu cần vượt khoảng 50 lần sửa/giây (mục 12.4; kế hoạch B8 mục 5).
-- Tùy chọn B6: chạy ma trận `b6r` trên Kaggle để so worker SCHED_IDLE với `nice 10` (mục 10.7); đây là phép đo, không đảm bảo đạt QA-P4.
+- Tùy chọn B6: đo worker trên CPU/cpuset riêng với API nếu cần xác minh có thể đạt QA-P4 (mục 10.7); `b6r` đã hoàn tất nhưng SCHED_IDLE chưa đạt ổn định.
 - Tùy chọn B5: nghiên cứu giới hạn tốc độ BCrypt nếu nhóm cần theo đuổi QA-R1; cần đo rõ đánh đổi giữa bảo vệ API và số đăng nhập hợp lệ được phục vụ.
 - Tùy chọn B7: nghiên cứu lưu delta nếu cần đạt mục tiêu dung lượng QA-ST1; ước tính tiết kiệm hiện tại chưa được benchmark và cần ADR cùng đánh giá tác động tới snapshot/restore.
 - Tùy chọn: ma trận `tune`; số liệu `b3` cho thấy pool không phải nút thắt, còn virtual threads chưa được đánh giá riêng.

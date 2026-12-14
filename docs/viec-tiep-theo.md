@@ -259,7 +259,7 @@ Dùng Mermaid cho luồng mới cho thống nhất với mục 8; không cần v
 
 **4.5. Rà soát chéo.** Một người không viết tài liệu đọc lại toàn bộ: số liệu ở README, ket-qua, ADR phải khớp nhau và khớp `summary.csv`; mọi link mở được (đặc biệt link tới tiêu đề có dấu).
 
-**Kết quả:** cập nhật kết quả tổng và QA; rà soát tài liệu kiến trúc, luồng, OpenAPI và README đã đồng bộ với `v2.8.1` và phiên cuối. Còn việc công khai notebook được theo dõi riêng ở Việc 5.
+**Kết quả:** cập nhật kết quả tổng và QA; rà soát tài liệu kiến trúc, luồng, OpenAPI và README đã đồng bộ với `v2.8.1` và phiên cuối. Notebook Kaggle đã công khai và liên kết ở README mục 7 cùng `ket-qua` mục 2 (xem Việc 5).
 
 **Xong khi:** hoàn tất.
 
@@ -300,7 +300,7 @@ Mỗi việc dưới đây độc lập; chỉ làm khi các việc bắt buộc
 |---|---|---|---|
 | Ma trận `b6r` | B6 chưa đạt QA-P4 (+64% p95) vì worker chung CPU với API. Cần biết riêng lập lịch SCHED_IDLE kéo p95 về được bao nhiêu ([ket-qua 10.7](pha-2/ket-qua.md#107-đo-lại-với-sched_idle-ma-trận-b6r-tùy-chọn)) | Notebook `REF = "v2.6.1"` (hoặc `v2.7-b7`), `MATRIX = "b6r"`; điền ket-qua 10.7, ADR-0008 | 1 giờ |
 | Ma trận `tune` | Mục "Tinh chỉnh runtime" của checklist B1 chưa đánh dấu (pool Hikari 20, virtual threads) | `MATRIX = "tune"`; nếu không làm thì ghi lý do vào checklist (phiên `b3` đã cho thấy pool không phải nút thắt) | 1,5 giờ |
-| Ma trận `b4r` | Chỉ cần nếu lượt đo cuối (việc 3) không có W7r ở 3 instance | `REF = "v2.4.1"`, `MATRIX = "b4r"` | 3,5-4 giờ |
+| Ma trận `b4r` | Không cần theo điều kiện ban đầu vì lượt cuối đã có W7r trên 3 instance. W7r chưa chứng minh được ổn định lại; nếu cần kiểm tra tiếp thì đo lại trên `v2.8.1` trong điều kiện kiểm soát tải/Redis, không dùng ma trận cũ `v2.4.1` để kết luận cho bản cuối. | — | — |
 | B5: giới hạn tốc độ băm | QA-R1 chưa đạt: bulkhead giới hạn số phép băm cùng lúc, không giới hạn được dưới một lõi CPU ([ket-qua 9.2](pha-2/ket-qua.md#92-w5-các-endpoint-khác-trong-lúc-bão-qa-r1)) | Thêm giới hạn số phép băm mỗi giây (token bucket trước `BoundedPasswordHasher`), đo lại bằng `b5`; ADR-0007 thêm mục | 2-3 ngày |
 | B7: lưu delta | QA-ST1 không đạt vì khử trùng lặp chỉ gộp bản trùng hệt ([ADR-0009](adr/0009-luu-phien-ban-theo-noi-dung.md), "Hướng tiếp") | Lưu delta với một bản đầy đủ sau mỗi k phiên bản (k = 10: khoảng 20% dung lượng hiện nay). Đổi lại, đọc và khôi phục phải dựng JSON trong app, trái quy tắc "copy `data` trong CSDL": cần ADR mới và đo lại W3 | 1-2 tuần |
 

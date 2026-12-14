@@ -686,27 +686,7 @@ Nguyên nhân: mỗi instance giao thẳng sự kiện của chính nó cho các
 
 Bản sửa (`v2.8.1`, [ADR-0010](../adr/0010-cong-tac-theo-thao-tac.md) mục 4): mỗi instance giao các sự kiện có version của một sơ đồ theo đúng thứ tự version. Sự kiện tới sớm chờ version trước nó tối đa `diagramio.collab.reorder-wait` (100 ms); quá hạn thì giao tiếp và client bắt kịp như trước. Khi không có gì sai thứ tự thì không thêm độ trễ nào. Bộ đếm mới `held`, `missed`, `late` của `diagramio.collab.events` có trong báo cáo W4, nên lượt đo sau thấy được bao nhiêu sự kiện phải chờ.
 
-Kiểm chứng trên máy dev: `CollaborationOrderingE2eTest` chạy hai instance thật, kết nối Redis của một instance đi qua proxy chậm 20 ms. Khi tắt bước sắp thứ tự (`-Ddiagramio.test.reorder-wait=0ms`), test thất bại ở cả hai lần thử, với phiên nhận version 4 trước 3. Khi bật, test qua ở ba lần chạy liên tiếp: mọi phiên trên hai instance nhận đủ 80 version đúng thứ tự, không version nào bị bỏ qua. Số của bản sửa trên Kaggle sẽ có ở lượt đo cuối (mục 14).
-
-## 13. Giới hạn
-
-- Hai lần lặp cho mỗi phép đo (khoảng min-max chỉ có hai điểm); chọn để vừa một phiên Kaggle 12 giờ.
-- Số của C3, và một phần của C2, ở phiên `b12` chịu ảnh hưởng của lỗi ở mục 6.1 và warm-up ngắn ở mục 6.2. Mục 7.2 có số đo lại.
-- Kết luận chỉ đúng trên một máy 4 vCPU, nơi app, PostgreSQL và Redis dùng chung 3 CPU. Ở đó Redis cạnh tranh CPU với chính app. Trên máy riêng cho Redis, chi phí của C3 sẽ khác.
-- W5 chạy một instance: bulkhead giới hạn một JVM, nên trên một máy nhiều instance thì trần nhân lên. Cơn bão là tổng hợp (ba loại client với tỉ lệ cố định); tỉ lệ khác cho số khác, nhưng cơ chế (ai bị 429, ai bị 503, CPU dành cho băm) không đổi.
-- W6 đặt worker trên cùng 3 CPU với API, là trường hợp xấu nhất cho QA-P4; máy đo không có CPU nào để dành riêng cho worker mà không bớt của API. Bộ đo chạy app không có `-XX:+ExitOnOutOfMemoryError` (image Docker có), nên ở bản đồng bộ app hết heap mà vẫn sống; khi chạy thật nó sẽ thoát.
-- B7 dùng WH cho dung lượng vì cả sáu lượt hoàn tất cùng một lịch sử. k6 gần hết một vCPU, nên số độ trễ WH chỉ dùng để tham khảo. W3 là phép so độ trễ phiên bản chính; W2 chỉ có một cặp lượt phù hợp để đối chiếu (mục 11.1).
-- SLO p95 ≤ 100 ms không hợp với W3 (PUT 1 MB đã gần 150 ms). Báo cáo dùng thêm "phục vụ kịp tới" cho W3.
-- Máy ảo Kaggle có thể bị chiếm CPU giữa phiên (steal tới 10,6% trong phiên `b3`). Kiểm tra tính hợp lệ chỉ cảnh báo khi steal trung bình cả pha đo vượt 5%, nên những đợt ngắn vẫn lọt qua. Khi một chênh lệch nhỏ (dưới 10%) quan trọng, cần xem CPU k6 cho mỗi request như một tiến trình đối chứng (mục 7.3).
-- W4 đo một sơ đồ cỡ M (50 KB). Trần khoảng 50 lần sửa mỗi giây là của cỡ đó; với sơ đồ lớn, mỗi PATCH giữ khóa dòng lâu hơn (đọc, áp, ghi lại cả nội dung), nên trần thấp hơn. Cách cũ (put) bị k6 chặn (gần 1 CPU), nên số của nó là của client bộ đo, không phải trần của server. Bản sửa thứ tự sự kiện (`v2.8.1`) mới được kiểm chứng bằng test trên máy dev; phiên `b8` đo bản trước đó.
-
-## 14. Việc tiếp theo
-
-1. Lượt đo cuối của pha 2 (C0 so với C-final = `v2.8.1`) có thêm số cho chỗ sửa 2, 3 của B4 (mục 8.5), và chạy lại W4 với 3 instance để đo bản sửa thứ tự sự kiện (mục 12.5).
-2. Tùy chọn cho B8 (mục 12.4): gộp các lần sửa cùng một sơ đồ thành một lần ghi (mục 5 của kế hoạch B8), nếu cần hơn khoảng 50 lần sửa mỗi giây trên một sơ đồ.
-3. Tùy chọn cho B6 (mục 10.7): ma trận `b6r` (tag `v2.6.1`, khoảng 1 giờ) đo worker SCHED_IDLE so với `nice 10`, để biết riêng lập lịch thì kéo p95 về được bao nhiêu trên cùng CPU.
-4. Tùy chọn cho B5 (mục 9.2): giới hạn tốc độ băm mật khẩu thay cho số phép băm cùng lúc, nếu cần giữ các endpoint khác trong mức +20% khi có bão.
-5. Tùy chọn: ma trận `tune` (pool Hikari 20, virtual threads). Phiên `b3` cho thấy pool 10 thừa ở 400 req/s: trung bình 0,7-1,0 kết nối đang dùng, không request nào phải chờ. Vì vậy B4 dùng tổng 12 kết nối chia đều cho các instance (12, 6, 4).
+Kiểm chứng trên máy dev: `CollaborationOrderingE2eTest` chạy hai instance thật, kết nối Redis của một instance đi qua proxy chậm 20 ms. Khi tắt bước sắp thứ tự (`-Ddiagramio.test.reorder-wait=0ms`), test thất bại ở cả hai lần thử, với phiên nhận version 4 trước 3. Khi bật, test qua ở ba lần chạy liên tiếp: mọi phiên trên hai instance nhận đủ 80 version đúng thứ tự, không version nào bị bỏ qua. Bản sửa cũng đã được đo trên Kaggle ở W4 của phiên cuối (mục 13.4).
 
 ## 13. Lượt đo tổng cuối C0 → C-final
 
@@ -763,3 +743,24 @@ Không thấy client gap/order error ở cả hai mức. Với 50 người, Even
 - Cf3h W4 50 người chạm CPU k6 0,92–0,94, có nhịp sửa bị bỏ; Cf3h W7r có tải k6 cao và lỗi Redis trong pha đo. Các lượt này vẫn được báo cáo, nhưng hạn chế khả năng quy nguyên nhân.
 - Một số phép đo rprof có cảnh báo warm-up/iteration bị bỏ; chỉ dùng cho profiling, không thay các lượt chính.
 - So sánh V8 là trước/sau giữa hai phiên khác nhau; migration cuối áp dụng V4–V9 cùng nhau. Không có phép đo cô lập chi phí riêng của V8.
+
+## 14. Giới hạn
+
+- Hai lần lặp cho mỗi phép đo (khoảng min-max chỉ có hai điểm); chọn để vừa một phiên Kaggle 12 giờ.
+- Số của C3, và một phần của C2, ở phiên `b12` chịu ảnh hưởng của lỗi ở mục 6.1 và warm-up ngắn ở mục 6.2. Mục 7.2 có số đo lại.
+- Kết luận chỉ đúng trên một máy 4 vCPU, nơi app, PostgreSQL và Redis dùng chung 3 CPU. Ở đó Redis cạnh tranh CPU với chính app. Trên máy riêng cho Redis, chi phí của C3 sẽ khác.
+- W5 chạy một instance: bulkhead giới hạn một JVM, nên trên một máy nhiều instance thì trần nhân lên. Cơn bão là tổng hợp (ba loại client với tỉ lệ cố định); tỉ lệ khác cho số khác, nhưng cơ chế (ai bị 429, ai bị 503, CPU dành cho băm) không đổi.
+- W6 đặt worker trên cùng 3 CPU với API, là trường hợp xấu nhất cho QA-P4; máy đo không có CPU nào để dành riêng cho worker mà không bớt của API. Bộ đo chạy app không có `-XX:+ExitOnOutOfMemoryError` (image Docker có), nên ở bản đồng bộ app hết heap mà vẫn sống; khi chạy thật nó sẽ thoát.
+- B7 dùng WH cho dung lượng vì cả sáu lượt hoàn tất cùng một lịch sử. k6 gần hết một vCPU, nên số độ trễ WH chỉ dùng để tham khảo. W3 là phép so độ trễ phiên bản chính; W2 chỉ có một cặp lượt phù hợp để đối chiếu (mục 11.1).
+- SLO p95 ≤ 100 ms không hợp với W3 (PUT 1 MB đã gần 150 ms). Báo cáo dùng thêm "phục vụ kịp tới" cho W3.
+- Máy ảo Kaggle có thể bị chiếm CPU giữa phiên (steal tới 10,6% trong phiên `b3`). Kiểm tra tính hợp lệ chỉ cảnh báo khi steal trung bình cả pha đo vượt 5%, nên những đợt ngắn vẫn lọt qua. Khi một chênh lệch nhỏ (dưới 10%) quan trọng, cần xem CPU k6 cho mỗi request như một tiến trình đối chứng (mục 7.3).
+- W4 đo một sơ đồ cỡ M (50 KB). Trần khoảng 50 lần sửa mỗi giây là của cỡ đó; với sơ đồ lớn, mỗi PATCH giữ khóa dòng lâu hơn (đọc, áp, ghi lại cả nội dung), nên trần thấp hơn. Cách cũ (put) bị k6 chặn (gần 1 CPU), nên số của nó là của client bộ đo, không phải trần của server. Phiên `b8` đo bản trước sửa thứ tự sự kiện; bản `v2.8.1` đã được đo lại trên ba instance trong phiên cuối, xem mục 13.4.
+
+## 15. Việc tiếp theo
+
+- Điều tra thêm W7r nếu cần chứng minh mục tiêu phục hồi: lượt cuối đã chạy trên `v2.8.1` nhưng không ổn định trong cửa sổ đo, đồng thời có tải k6 cao và lỗi Redis; phép đo mới cần kiểm soát các yếu tố này.
+- Tùy chọn B8: gộp các lần sửa cùng một sơ đồ nếu cần vượt khoảng 50 lần sửa/giây (mục 12.4; kế hoạch B8 mục 5).
+- Tùy chọn B6: chạy ma trận `b6r` trên Kaggle để so worker SCHED_IDLE với `nice 10` (mục 10.7); đây là phép đo, không đảm bảo đạt QA-P4.
+- Tùy chọn B5: nghiên cứu giới hạn tốc độ BCrypt nếu nhóm cần theo đuổi QA-R1; cần đo rõ đánh đổi giữa bảo vệ API và số đăng nhập hợp lệ được phục vụ.
+- Tùy chọn B7: nghiên cứu lưu delta nếu cần đạt mục tiêu dung lượng QA-ST1; ước tính tiết kiệm hiện tại chưa được benchmark và cần ADR cùng đánh giá tác động tới snapshot/restore.
+- Tùy chọn: ma trận `tune`; số liệu `b3` cho thấy pool không phải nút thắt, còn virtual threads chưa được đánh giá riêng.

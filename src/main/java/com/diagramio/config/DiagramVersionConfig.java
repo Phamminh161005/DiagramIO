@@ -1,6 +1,7 @@
 package com.diagramio.config;
 
 import com.diagramio.domain.TransactionRunner;
+import com.diagramio.domain.collab.DiagramEventPublisher;
 import com.diagramio.domain.diagram.DiagramRepository;
 import com.diagramio.domain.version.DiagramVersionRepository;
 import com.diagramio.domain.version.DiagramVersionService;
@@ -15,7 +16,8 @@ public class DiagramVersionConfig {
     public DiagramVersionService diagramVersionService(DiagramRepository diagramRepository,
                                                        DiagramVersionRepository versionRepository,
                                                        TransactionRunner transactionRunner,
-                                                       Clock clock) {
-        return new DiagramVersionService(diagramRepository, versionRepository, transactionRunner, clock);
+                                                       Clock clock,
+                                                       DiagramEventPublisher events) {
+        return new DiagramVersionService(diagramRepository, versionRepository, transactionRunner, clock, events);
     }
 }

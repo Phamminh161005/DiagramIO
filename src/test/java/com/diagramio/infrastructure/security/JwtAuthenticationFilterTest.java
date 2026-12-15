@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 import com.diagramio.domain.access.Caller;
+import com.diagramio.domain.share.ShareService;
 import com.diagramio.domain.user.User;
 import jakarta.servlet.FilterChain;
 import java.time.Clock;
@@ -27,7 +28,8 @@ class JwtAuthenticationFilterTest {
     private static final User USER = new User(UUID.randomUUID(), "uet", "uet@gmail.com", "hash", NOW);
 
     private final JwtTokenProvider provider = providerAt(NOW);
-    private final JwtAuthenticationFilter filter = new JwtAuthenticationFilter(provider);
+    private final JwtAuthenticationFilter filter = new JwtAuthenticationFilter(
+            new CallerAuthenticator(provider, mock(ShareService.class)));
 
     @AfterEach
     void clearContext() {

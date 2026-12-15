@@ -4,9 +4,11 @@ import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.access.DiagramAccess;
 import com.diagramio.domain.access.Permission;
 import com.diagramio.domain.access.ShareRole;
-import com.diagramio.domain.exception.NotFoundException;
+import com.diagramio.domain.collab.DiagramEvent;
+import com.diagramio.domain.collab.DiagramEventPublisher;
 import com.diagramio.domain.diagram.Diagram;
 import com.diagramio.domain.diagram.DiagramRepository;
+import com.diagramio.domain.exception.NotFoundException;
 
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -19,44 +21,60 @@ import java.util.UUID;
 /**
  * Tầng nghiệp vụ xử lý Chia sẻ & Phân quyền sơ đồ.
  * Thuần Java (Plain Java), không dùng bất kỳ annotation nào của Spring hay JPA.
- * Quản lý liên kết chỉ dành cho chủ sở hữu (Permission.MANAGE qua DiagramAccess).
+ * Quản lý liên kết chỉ dành cho chủ sở hữu (Permission.MANAGE qua DiagramAccess); kiểm tra quyền chỉ đọc
+ * chủ và trạng thái của sơ đồ, không đọc data.
  */
 public class ShareService {
+
+    /** Số lần sinh lại token khi trùng; với 24 byte ngẫu nhiên, lần thứ hai đã gần như không thể trùng. */
+    private static final int TOKEN_ATTEMPTS = 3;
 
     private final DiagramShareRepository shareRepository;
     private final DiagramRepository diagramRepository;
     private final DiagramAccess access;
+    private final DiagramEventPublisher events;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public ShareService(DiagramShareRepository shareRepository, DiagramRepository diagramRepository) {
+        this(shareRepository, diagramRepository, DiagramEventPublisher.NONE);
+    }
+
+    /**
+     * @param events sự kiện "quyền đã đổi" sau khi đổi vai trò hay thu hồi link (B8): mọi instance kiểm tra lại ngay
+     *               các phiên WebSocket đang theo dõi sơ đồ
+     */
+    public ShareService(DiagramShareRepository shareRepository, DiagramRepository diagramRepository,
+                        DiagramEventPublisher events) {
         this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
         this.diagramRepository = Objects.requireNonNull(diagramRepository, "diagramRepository must not be null");
         this.access = new DiagramAccess(diagramRepository);
+        this.events = Objects.requireNonNull(events, "events must not be null");
     }
 
     /**
      * Lấy danh sách liên kết chia sẻ của sơ đồ. Chỉ chủ sở hữu mới có quyền xem.
      */
     public List<DiagramShare> getShares(UUID diagramId, Caller caller) {
-        Diagram diagram = access.require(diagramId, caller, Permission.MANAGE);
-        return shareRepository.findByDiagramId(diagram.getId());
+        access.require(diagramId, caller, Permission.MANAGE);
+        return shareRepository.findByDiagramId(diagramId);
     }
 
     /**
      * Tạo liên kết chia sẻ mới (role: view hoặc edit). Chỉ chủ sở hữu mới có quyền tạo.
+     * Token không được kiểm tra trùng trước: ràng buộc UNIQUE của CSDL bắt trường hợp trùng và token được sinh lại.
      */
     public DiagramShare createShare(UUID diagramId, ShareRole role, Caller caller) {
-        Diagram diagram = access.require(diagramId, caller, Permission.MANAGE);
-
-        DiagramShare share = new DiagramShare(
-                UUID.randomUUID(),
-                diagram.getId(),
-                generateUniqueToken(),
-                role,
-                Instant.now()
-        );
-
-        return shareRepository.save(share);
+        access.require(diagramId, caller, Permission.MANAGE);
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return shareRepository.insert(new DiagramShare(UUID.randomUUID(), diagramId, generateToken(), role,
+                        Instant.now()));
+            } catch (ShareTokenTakenException e) {
+                if (attempt >= TOKEN_ATTEMPTS) {
+                    throw e;
+                }
+            }
+        }
     }
 
     /**
@@ -65,22 +83,23 @@ public class ShareService {
      * thì trả 404, không tạo lại link đã thu hồi.
      */
     public DiagramShare updateShareRole(UUID diagramId, UUID shareId, ShareRole newRole, Caller caller) {
-        Diagram diagram = access.require(diagramId, caller, Permission.MANAGE);
-
-        if (!shareRepository.updateRole(shareId, diagram.getId(), newRole)) {
-            throw new NotFoundException("Share link not found");
-        }
-        return findShareOfDiagram(diagram, shareId);
+        access.require(diagramId, caller, Permission.MANAGE);
+        DiagramShare updated = shareRepository.updateRole(shareId, diagramId, newRole)
+                .orElseThrow(() -> new NotFoundException("Share link not found"));
+        events.publish(new DiagramEvent.AccessChanged(diagramId));
+        return updated;
     }
 
     /**
      * Thu hồi liên kết chia sẻ. Chỉ chủ sở hữu mới có quyền thu hồi.
      */
     public void revokeShare(UUID diagramId, UUID shareId, Caller caller) {
-        Diagram diagram = access.require(diagramId, caller, Permission.MANAGE);
-
-        findShareOfDiagram(diagram, shareId);
-        shareRepository.deleteById(shareId);
+        access.require(diagramId, caller, Permission.MANAGE);
+        if (shareRepository.deleteByIdAndDiagramId(shareId, diagramId).isEmpty()) {
+            throw new NotFoundException("Share link not found");
+        }
+        // Câu DELETE đã tự commit và token đã bị bỏ khỏi cache: phiên WebSocket dùng link này bị đóng ngay
+        events.publish(new DiagramEvent.AccessChanged(diagramId));
     }
 
     /**
@@ -122,22 +141,9 @@ public class ShareService {
                 .map(share -> Caller.shareToken(share.getDiagramId(), share.getRole()));
     }
 
-    private DiagramShare findShareOfDiagram(Diagram diagram, UUID shareId) {
-        DiagramShare share = shareRepository.findById(shareId)
-                .orElseThrow(() -> new NotFoundException("Share link not found"));
-        if (!share.getDiagramId().equals(diagram.getId())) {
-            throw new NotFoundException("Share link does not belong to this diagram");
-        }
-        return share;
-    }
-
-    private String generateUniqueToken() {
+    private String generateToken() {
         byte[] randomBytes = new byte[24]; // 24 bytes = 48 hex characters
-        String token;
-        do {
-            secureRandom.nextBytes(randomBytes);
-            token = HexFormat.of().formatHex(randomBytes);
-        } while (shareRepository.existsByShareToken(token));
-        return token;
+        secureRandom.nextBytes(randomBytes);
+        return HexFormat.of().formatHex(randomBytes);
     }
 }

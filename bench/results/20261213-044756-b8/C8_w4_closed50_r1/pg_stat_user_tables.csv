@@ -1,0 +1,10 @@
+relname,seq_scan,seq_tup_read,idx_scan,idx_tup_fetch,n_tup_ins,n_tup_upd,n_tup_hot_upd,n_tup_del,n_live_tup,n_dead_tup,autovacuum_count,autoanalyze_count
+diagram_contents,0,0,0,0,0,0,0,0,0,0,0,0
+diagram_ops,16147,8045270,1419,979,17566,0,0,17066,500,1241,6,6
+diagram_shares,0,0,2,2,1,0,0,0,1,0,0,0
+diagram_versions,0,0,0,0,0,0,0,0,0,0,0,0
+diagrams,0,0,70266,70266,1,17567,0,0,50001,7200,1,2
+export_jobs,0,0,0,0,0,0,0,0,0,0,0,0
+flyway_schema_history,0,0,0,0,0,0,0,0,0,0,0,0
+refresh_tokens,0,0,0,0,1,0,0,0,1,0,0,0
+users,0,0,4,4,0,0,0,0,0,0,0,0

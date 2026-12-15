@@ -1,0 +1,8 @@
+relname,total_bytes,heap_bytes,toast_bytes
+diagram_versions,686284800,171884544,499679232
+diagrams,600662016,54665216,530259968
+export_jobs,52264960,8192,52142080
+diagram_shares,6758400,2883584,0
+users,663552,335872,8192
+refresh_tokens,221184,98304,0
+flyway_schema_history,81920,8192,8192

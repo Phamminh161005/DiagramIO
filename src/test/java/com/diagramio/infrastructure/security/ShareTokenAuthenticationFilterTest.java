@@ -27,7 +27,8 @@ class ShareTokenAuthenticationFilterTest {
     private static final UUID USER_ID = UUID.randomUUID();
 
     private final ShareService shareService = mock(ShareService.class);
-    private final ShareTokenAuthenticationFilter filter = new ShareTokenAuthenticationFilter(shareService);
+    private final ShareTokenAuthenticationFilter filter = new ShareTokenAuthenticationFilter(
+            new CallerAuthenticator(mock(JwtTokenProvider.class), shareService));
 
     @AfterEach
     void clearContext() {

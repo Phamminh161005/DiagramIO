@@ -1,0 +1,20 @@
+# Profile của tiến trình worker xuất sơ đồ (B6, ADR-0008): cùng file jar với API, chạy bằng
+#   java -jar app.jar --spring.profiles.active=worker
+# Không có web server; chỉ lấy job từ hàng đợi trên PostgreSQL và vẽ. Mọi cấu hình khác (CSDL, diagramio.export.*)
+# như của API.
+spring:
+  main:
+    web-application-type: none
+  datasource:
+    hikari:
+      # Mỗi luồng vẽ dùng một kết nối khi lấy việc và lưu kết quả (không giữ trong lúc vẽ), cộng một kết nối LISTEN
+      maximum-pool-size: ${WORKER_POOL_SIZE:4}
+
+diagramio:
+  # Worker không đọc sơ đồ qua cache (nội dung đã được chép vào job), nên không cần Caffeine hay Redis
+  cache:
+    mode: none
+  export:
+    worker:
+      enabled: true
+      threads: ${WORKER_THREADS:1}

@@ -1,0 +1,951 @@
+{
+ "workload": "w7",
+ "config": {
+  "baseUrl": "http://127.0.0.1:8080",
+  "mode": "fixed",
+  "warmup": 180,
+  "warmupRamp": 90,
+  "rampFrom": 50,
+  "measure": 180,
+  "vus": 10,
+  "rate": 400,
+  "rateStart": 100,
+  "rateStep": 100,
+  "rateMax": 3000,
+  "step": 30,
+  "settle": 5,
+  "maxVus": 1000,
+  "preVus": 0,
+  "sloP95Ms": 100,
+  "abortP95Ms": 1000,
+  "abortErrorRate": 0.05,
+  "zipfS": 1,
+  "sizeClass": "",
+  "pageSize": 20,
+  "w1Payload": "tiny"
+ },
+ "steps": [],
+ "state": {
+   "isStdOutTTY": false,
+   "isStdErrTTY": false,
+   "testRunDurationMs": 372087.864667
+  },
+ "metrics": {
+   "scenario_start_ms": {
+    "type": "gauge",
+    "contains": "default",
+    "values": {
+     "value": 1795848414437,
+     "min": 1795848414437,
+     "max": 1795848414437
+    }
+   },
+   "data_sent": {
+    "type": "counter",
+    "contains": "data",
+    "values": {
+     "rate": 969836.9182852971,
+     "count": 360864548
+    }
+   },
+   "resp_304": {
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "rate": 9.822948682486707,
+     "count": 3655
+    }
+   },
+   "http_req_sending": {
+    "values": {
+     "count": 127546,
+     "avg": 0.16083066732002574,
+     "min": 0.006461,
+     "med": 0.021269,
+     "max": 134.995913,
+     "p(90)": 0.0759705,
+     "p(95)": 0.11846125,
+     "p(99)": 2.394401200000004
+    },
+    "type": "trend",
+    "contains": "time"
+   },
+   "http_reqs{phase:measure,op:list_public}": {
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "count": 3561,
+     "rate": 9.57032018011906
+    },
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_duration{phase:measure,op:share_header}": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "p(95)": 23.823137199999994,
+     "p(99)": 59.3377435600001,
+     "count": 7133,
+     "avg": 7.09124267881677,
+     "min": 1.049951,
+     "med": 3.274941,
+     "max": 621.851221,
+     "p(90)": 14.477346200000007
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_failed{phase:measure}": {
+    "type": "rate",
+    "contains": "default",
+    "values": {
+     "rate": 0.000013888695990333467,
+     "passes": 1,
+     "fails": 72000
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_failed{phase:measure,op:share_header}": {
+    "type": "rate",
+    "contains": "default",
+    "values": {
+     "rate": 0,
+     "passes": 0,
+     "fails": 7133
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_duration{phase:measure,op:open_revisit}": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "avg": 4.863635815672061,
+     "min": 0.831647,
+     "med": 1.9238295,
+     "max": 760.94068,
+     "p(90)": 8.7941564,
+     "p(95)": 15.1713288,
+     "p(99)": 44.740967,
+     "count": 7172
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_reqs{phase:measure,op:list_mine}": {
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "count": 4368,
+     "rate": 11.739162748317904
+    },
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_blocked": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "p(90)": 0.011229,
+     "p(95)": 0.0237205,
+     "p(99)": 0.04681520000000001,
+     "count": 127546,
+     "avg": 0.03519029241214888,
+     "min": 0.001546,
+     "med": 0.007842,
+     "max": 408.083513
+    }
+   },
+   "http_req_duration{phase:measure,op:snapshot}": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "p(95)": 38.459249250000006,
+     "p(99)": 102.2492114599995,
+     "count": 2208,
+     "avg": 14.393254543931159,
+     "min": 4.368709,
+     "med": 8.0131955,
+     "max": 773.323141,
+     "p(90)": 25.695983799999997
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_failed{phase:measure,op:public_read}": {
+    "type": "rate",
+    "contains": "default",
+    "values": {
+     "rate": 0,
+     "passes": 0,
+     "fails": 3601
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_reqs{phase:measure,op:open_owner}": {
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "count": 18127,
+     "rate": 48.71698789806745
+    },
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_failed{phase:measure,op:restore}": {
+    "contains": "default",
+    "values": {
+     "rate": 0.0007052186177715092,
+     "passes": 1,
+     "fails": 1417
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    },
+    "type": "rate"
+   },
+   "http_reqs{phase:measure,op:public_read}": {
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "count": 3601,
+     "rate": 9.677821670488271
+    },
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_duration{expected_response:true}": {
+    "contains": "time",
+    "values": {
+     "min": 0.751659,
+     "med": 6.926829,
+     "max": 7070.390671,
+     "p(90)": 35.7592136,
+     "p(95)": 68.33120919999986,
+     "p(99)": 762.5348764399974,
+     "count": 127545,
+     "avg": 33.273808986608344
+    },
+    "type": "trend"
+   },
+   "http_req_duration{phase:measure,op:open_owner}": {
+    "values": {
+     "p(99)": 57.17309234000037,
+     "count": 18127,
+     "avg": 5.7279060983063905,
+     "min": 0.846926,
+     "med": 2.435931,
+     "max": 751.08906,
+     "p(90)": 10.763621999999998,
+     "p(95)": 18.174449500000016
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    },
+    "type": "trend",
+    "contains": "time"
+   },
+   "http_reqs{phase:measure,op:put}": {
+    "values": {
+     "count": 5736,
+     "rate": 15.41571371894494
+    },
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    },
+    "type": "counter",
+    "contains": "default"
+   },
+   "http_req_failed{phase:measure,op:put}": {
+    "type": "rate",
+    "contains": "default",
+    "values": {
+     "fails": 5736,
+     "rate": 0,
+     "passes": 0
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_duration": {
+    "values": {
+     "min": 0.751659,
+     "med": 6.926838999999999,
+     "max": 7070.390671,
+     "p(90)": 35.760001,
+     "p(95)": 68.3548305,
+     "p(99)": 762.5237632000033,
+     "count": 127546,
+     "avg": 33.27472122427957
+    },
+    "type": "trend",
+    "contains": "time"
+   },
+   "http_reqs": {
+    "contains": "default",
+    "values": {
+     "count": 127546,
+     "rate": 342.78462726578647
+    },
+    "type": "counter"
+   },
+   "iteration_duration": {
+    "values": {
+     "med": 7.358076,
+     "max": 7514.538203,
+     "p(90)": 35.93433700000002,
+     "p(95)": 67.36412559999968,
+     "p(99)": 771.3430441199979,
+     "count": 127345,
+     "avg": 33.42547920858265,
+     "min": 0.981358
+    },
+    "type": "trend",
+    "contains": "time"
+   },
+   "http_reqs{phase:measure,op:share_header}": {
+    "contains": "default",
+    "values": {
+     "rate": 19.170203270089655,
+     "count": 7133
+    },
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    },
+    "type": "counter"
+   },
+   "http_req_duration{phase:measure,op:list_mine}": {
+    "contains": "time",
+    "values": {
+     "avg": 6.976758248855305,
+     "min": 1.503872,
+     "med": 3.9508729999999996,
+     "max": 256.992049,
+     "p(90)": 13.482112000000004,
+     "p(95)": 20.839305299999996,
+     "p(99)": 53.117652579999955,
+     "count": 4368
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    },
+    "type": "trend"
+   },
+   "write_resyncs": {
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "count": 1,
+     "rate": 0.0026875372592302894
+    }
+   },
+   "http_req_failed{phase:measure,op:version_get}": {
+    "contains": "default",
+    "values": {
+     "rate": 0,
+     "passes": 0,
+     "fails": 1452
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    },
+    "type": "rate"
+   },
+   "http_req_duration{phase:measure,op:restore}": {
+    "values": {
+     "min": 5.253921,
+     "med": 10.554826,
+     "max": 843.020056,
+     "p(90)": 30.4777088,
+     "p(95)": 42.84986945,
+     "p(99)": 110.98908801999927,
+     "count": 1418,
+     "avg": 17.258893007052205
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    },
+    "type": "trend",
+    "contains": "time"
+   },
+   "http_req_failed{phase:measure,op:share_create}": {
+    "values": {
+     "rate": 0,
+     "passes": 0,
+     "fails": 1379
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    },
+    "type": "rate",
+    "contains": "default"
+   },
+   "http_req_failed{phase:measure,op:share_open}": {
+    "type": "rate",
+    "contains": "default",
+    "values": {
+     "rate": 0,
+     "passes": 0,
+     "fails": 8746
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_failed{phase:measure,op:open_owner}": {
+    "type": "rate",
+    "contains": "default",
+    "values": {
+     "rate": 0,
+     "passes": 0,
+     "fails": 18127
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_reqs{phase:measure,op:search_mine}": {
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    },
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "count": 2853,
+     "rate": 7.667543800584015
+    }
+   },
+   "http_req_duration{phase:measure,op:share_open}": {
+    "contains": "time",
+    "values": {
+     "count": 8746,
+     "avg": 7.283156601189092,
+     "min": 1.095566,
+     "med": 3.2830435,
+     "max": 1003.170909,
+     "p(90)": 14.756051,
+     "p(95)": 23.109165500000003,
+     "p(99)": 62.83105329999984
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    },
+    "type": "trend"
+   },
+   "http_reqs{phase:measure,op:share_create}": {
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    },
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "count": 1379,
+     "rate": 3.706113880478569
+    }
+   },
+   "http_req_receiving": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "p(99)": 7.523683250000007,
+     "count": 127546,
+     "avg": 0.5839962639204583,
+     "min": 0.015575,
+     "med": 0.072525,
+     "max": 1256.25433,
+     "p(90)": 0.5665020000000001,
+     "p(95)": 1.8773515
+    }
+   },
+   "http_req_duration{phase:measure,op:search_mine}": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "p(90)": 36.79608340000003,
+     "p(95)": 54.19729340000002,
+     "p(99)": 94.41284760000005,
+     "count": 2853,
+     "avg": 18.787441011917238,
+     "min": 1.967546,
+     "med": 11.594853,
+     "max": 833.724597
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    }
+   },
+   "data_received": {
+    "type": "counter",
+    "contains": "data",
+    "values": {
+     "count": 2441635961,
+     "rate": 6561987.618664053
+    }
+   },
+   "resp_5xx": {
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "count": 1,
+     "rate": 0.0026875372592302894
+    }
+   },
+   "http_req_failed{phase:measure,op:snapshot}": {
+    "type": "rate",
+    "contains": "default",
+    "values": {
+     "passes": 0,
+     "fails": 2208,
+     "rate": 0
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_tls_handshaking": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "count": 127546,
+     "avg": 0,
+     "min": 0,
+     "med": 0,
+     "max": 0,
+     "p(90)": 0,
+     "p(95)": 0,
+     "p(99)": 0
+    }
+   },
+   "http_req_duration{phase:measure,op:put}": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "min": 4.696137,
+     "med": 11.613627999999999,
+     "max": 1554.867153,
+     "p(90)": 61.164590000000004,
+     "p(95)": 77.59709649999999,
+     "p(99)": 229.05880864999955,
+     "count": 5736,
+     "avg": 28.605987590132482
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_failed{phase:measure,op:open_revisit}": {
+    "contains": "default",
+    "values": {
+     "rate": 0,
+     "passes": 0,
+     "fails": 7172
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    },
+    "type": "rate"
+   },
+   "http_req_duration{phase:measure}": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "count": 72001,
+     "avg": 9.455905735184192,
+     "min": 0.751659,
+     "med": 4.157327,
+     "max": 1554.867153,
+     "p(90)": 18.887676,
+     "p(95)": 32.976196,
+     "p(99)": 79.257026
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_waiting": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "med": 6.5235005,
+     "max": 6686.556834,
+     "p(90)": 34.793109,
+     "p(95)": 66.36522525000001,
+     "p(99)": 756.8908712000015,
+     "count": 127546,
+     "avg": 32.52989429303984,
+     "min": 0.680831
+    }
+   },
+   "http_req_failed{phase:measure,op:search_mine}": {
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    },
+    "type": "rate",
+    "contains": "default",
+    "values": {
+     "rate": 0,
+     "passes": 0,
+     "fails": 2853
+    }
+   },
+   "http_reqs{phase:measure,op:version_get}": {
+    "values": {
+     "count": 1452,
+     "rate": 3.9023041004023797
+    },
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    },
+    "type": "counter",
+    "contains": "default"
+   },
+   "http_req_duration{phase:measure,op:version_get}": {
+    "contains": "time",
+    "values": {
+     "avg": 5.947013084022039,
+     "min": 0.933236,
+     "med": 2.803565,
+     "max": 242.073621,
+     "p(90)": 11.57019690000001,
+     "p(95)": 18.10087845,
+     "p(99)": 48.72792883000004,
+     "count": 1452
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    },
+    "type": "trend"
+   },
+   "http_req_failed{phase:measure,op:history}": {
+    "type": "rate",
+    "contains": "default",
+    "values": {
+     "rate": 0,
+     "passes": 0,
+     "fails": 4246
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_duration{phase:measure,op:share_create}": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "p(99)": 75.55391748000001,
+     "count": 1379,
+     "avg": 12.874482931834645,
+     "min": 4.047543,
+     "med": 7.553204,
+     "max": 606.60445,
+     "p(90)": 23.682775000000007,
+     "p(95)": 33.03292049999999
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    }
+   },
+   "vus_max": {
+    "type": "gauge",
+    "contains": "default",
+    "values": {
+     "value": 263,
+     "min": 100,
+     "max": 263
+    }
+   },
+   "dropped_iterations": {
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "count": 903,
+     "rate": 2.426846145084951
+    }
+   },
+   "http_req_failed{phase:measure,op:list_public}": {
+    "type": "rate",
+    "contains": "default",
+    "values": {
+     "rate": 0,
+     "passes": 0,
+     "fails": 3561
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_connecting": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "p(99)": 0,
+     "count": 127546,
+     "avg": 0.023001298598152815,
+     "min": 0,
+     "med": 0,
+     "max": 407.14076,
+     "p(90)": 0,
+     "p(95)": 0
+    }
+   },
+   "vus": {
+    "contains": "default",
+    "values": {
+     "value": 5,
+     "min": 0,
+     "max": 247
+    },
+    "type": "gauge"
+   },
+   "http_reqs{phase:measure,op:history}": {
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "rate": 11.411283202691807,
+     "count": 4246
+    },
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_reqs{phase:measure,op:share_open}": {
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    },
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "rate": 23.50520086922811,
+     "count": 8746
+    }
+   },
+   "http_req_duration{phase:measure,op:history}": {
+    "contains": "time",
+    "values": {
+     "count": 4246,
+     "avg": 6.592211905558173,
+     "min": 1.206185,
+     "med": 2.85597,
+     "max": 698.884483,
+     "p(90)": 12.569182000000001,
+     "p(95)": 19.91265725,
+     "p(99)": 58.61806985000012
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    },
+    "type": "trend"
+   },
+   "http_reqs{phase:measure}": {
+    "contains": "default",
+    "values": {
+     "count": 72001,
+     "rate": 193.50537020184007
+    },
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    },
+    "type": "counter"
+   },
+   "http_req_duration{phase:measure,op:list_public}": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "p(99)": 77.62765060000004,
+     "count": 3561,
+     "avg": 13.978055037629833,
+     "min": 2.786158,
+     "med": 9.402765,
+     "max": 216.51469,
+     "p(90)": 25.614805,
+     "p(95)": 36.406627
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_duration{phase:measure,op:public_read}": {
+    "type": "trend",
+    "contains": "time",
+    "values": {
+     "max": 657.542155,
+     "p(90)": 10.253656,
+     "p(95)": 17.012618,
+     "p(99)": 55.06478,
+     "count": 3601,
+     "avg": 5.352159570119416,
+     "min": 0.751659,
+     "med": 2.207693
+    },
+    "thresholds": {
+     "p(95)>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_failed{phase:measure,op:list_mine}": {
+    "type": "rate",
+    "contains": "default",
+    "values": {
+     "rate": 0,
+     "passes": 0,
+     "fails": 4368
+    },
+    "thresholds": {
+     "rate>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_reqs{phase:measure,op:snapshot}": {
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "count": 2208,
+     "rate": 5.934082268380479
+    },
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_reqs{phase:measure,op:restore}": {
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "rate": 3.81092783358855,
+     "count": 1418
+    },
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    }
+   },
+   "http_req_failed": {
+    "values": {
+     "rate": 0.000007840308594546282,
+     "passes": 1,
+     "fails": 127545
+    },
+    "type": "rate",
+    "contains": "default"
+   },
+   "iterations": {
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "rate": 342.24443227668115,
+     "count": 127345
+    }
+   },
+   "http_reqs{phase:measure,op:open_revisit}": {
+    "type": "counter",
+    "contains": "default",
+    "values": {
+     "count": 7172,
+     "rate": 19.275017223199633
+    },
+    "thresholds": {
+     "count>=0": {
+      "ok": true
+     }
+    }
+   }
+  }
+}

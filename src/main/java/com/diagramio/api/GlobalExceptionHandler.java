@@ -4,15 +4,20 @@ import com.diagramio.api.dto.ErrorResponse;
 import com.diagramio.domain.exception.ConflictException;
 import com.diagramio.domain.exception.DomainException;
 import com.diagramio.domain.exception.ForbiddenException;
+import com.diagramio.domain.exception.GoneException;
 import com.diagramio.domain.exception.InvalidInputException;
 import com.diagramio.domain.exception.NotFoundException;
+import com.diagramio.domain.exception.ServiceUnavailableException;
+import com.diagramio.domain.exception.TooManyRequestsException;
 import com.diagramio.domain.exception.UnauthorizedException;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -34,7 +39,19 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DomainException.class)
     public ResponseEntity<ErrorResponse> handleDomain(DomainException ex, HttpServletRequest request) {
-        return build(statusOf(ex), ex.getMessage(), request);
+        HttpStatus status = statusOf(ex);
+        if (ex instanceof TooManyRequestsException tooMany) {
+            // Vượt giới hạn tần suất: báo client chờ đúng tới khi có lượt mới (giây, làm tròn lên)
+            return ResponseEntity.status(status)
+                    .header(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds(tooMany.retryAfter())))
+                    .body(body(status, ex.getMessage(), request));
+        }
+        if (status == HttpStatus.SERVICE_UNAVAILABLE) {
+            // Sự cố tạm thời: báo client thử lại sau 1 giây
+            return ResponseEntity.status(status).header(HttpHeaders.RETRY_AFTER, "1")
+                    .body(body(status, ex.getMessage(), request));
+        }
+        return build(status, ex.getMessage(), request);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -49,6 +66,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> handleUnreadable(HttpMessageNotReadableException ex,
                                                           HttpServletRequest request) {
+        // Body gửi kiểu chunked vượt giới hạn: RequestSizeLimitFilter dừng việc đọc giữa chừng
+        for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+            if (cause instanceof RequestSizeLimitFilter.RequestTooLargeException tooLarge) {
+                return build(HttpStatus.PAYLOAD_TOO_LARGE, tooLarge.getMessage(), request);
+            }
+        }
         return build(HttpStatus.BAD_REQUEST, "Request body is missing or not valid JSON", request);
     }
 
@@ -100,10 +123,25 @@ public class GlobalExceptionHandler {
         if (ex instanceof ConflictException) {
             return HttpStatus.CONFLICT;
         }
+        if (ex instanceof GoneException) {
+            return HttpStatus.GONE;
+        }
         if (ex instanceof InvalidInputException) {
             return HttpStatus.BAD_REQUEST;
         }
+        if (ex instanceof ServiceUnavailableException) {
+            return HttpStatus.SERVICE_UNAVAILABLE;
+        }
+        if (ex instanceof TooManyRequestsException) {
+            return HttpStatus.TOO_MANY_REQUESTS;
+        }
         return HttpStatus.INTERNAL_SERVER_ERROR;
+    }
+
+    /** Giá trị header {@code Retry-After}: số giây nguyên, làm tròn lên, ít nhất 1. */
+    public static long retryAfterSeconds(Duration retryAfter) {
+        long millis = retryAfter == null ? 0 : retryAfter.toMillis();
+        return Math.max(1, (millis + 999) / 1000);
     }
 
     private ResponseEntity<ErrorResponse> build(HttpStatus status, String message, HttpServletRequest request) {

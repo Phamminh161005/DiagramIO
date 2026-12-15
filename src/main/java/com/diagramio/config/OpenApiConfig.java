@@ -10,6 +10,7 @@ import io.swagger.v3.oas.models.security.SecurityScheme;
 import io.swagger.v3.oas.models.servers.Server;
 import java.util.List;
 import org.springdoc.core.utils.SpringDocUtils;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -18,6 +19,8 @@ import org.springframework.context.annotation.Configuration;
  * endpoint công khai đánh dấu @SecurityRequirements() để bỏ yêu cầu này.
  */
 @Configuration
+// Tiến trình worker xuất sơ đồ (profile worker, B6) không có web server
+@ConditionalOnWebApplication
 public class OpenApiConfig {
 
     public static final String BEARER_AUTH = "bearerAuth";
@@ -38,7 +41,9 @@ public class OpenApiConfig {
                         .version("v1")
                         .description("REST API cho dịch vụ vẽ sơ đồ UML/ERD trực tuyến. "
                                 + "Đăng nhập lấy access token (bearerAuth), hoặc dùng token của link chia sẻ "
-                                + "qua header X-Share-Token (shareToken) để xem/sửa sơ đồ được chia sẻ."))
+                                + "qua header X-Share-Token (shareToken) để xem/sửa sơ đồ được chia sẻ. "
+                                + "Mọi endpoint: body lớn hơn 4 MB bị từ chối với mã 413 trước khi được đọc "
+                                + "(giới hạn 2 MB của data vẫn trả 400)."))
                 // URL tương đối: Swagger UI gọi đúng host đang mở nó (máy dev, Docker, sau proxy),
                 // và docs/openapi.yaml xuất lại không phụ thuộc cổng đang chạy
                 .servers(List.of(new Server().url("/").description("Cùng host với Swagger UI")))

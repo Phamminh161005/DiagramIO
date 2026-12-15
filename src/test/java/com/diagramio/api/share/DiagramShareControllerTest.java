@@ -1,7 +1,7 @@
 package com.diagramio.api.share;
 
 import com.diagramio.api.GlobalExceptionHandler;
-import com.diagramio.config.SecurityConfig;
+import com.diagramio.api.WebSliceTestConfig;
 import com.diagramio.domain.access.Caller;
 import com.diagramio.domain.access.ShareRole;
 import com.diagramio.domain.diagram.DiagramData;
@@ -39,7 +39,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = {DiagramShareController.class, PublicShareController.class})
-@Import({SecurityConfig.class, GlobalExceptionHandler.class})
+@Import({WebSliceTestConfig.class, GlobalExceptionHandler.class})
 class DiagramShareControllerTest {
 
     private static final String USER = "11111111-1111-1111-1111-111111111111";

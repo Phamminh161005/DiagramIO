@@ -1,0 +1,21 @@
+# CSDL mẫu bench_template_c7: bench_template + migration của 0a5cf4768aa1b3f0be5690e5533ed60ef6751e35
+Migrating schema "public" to version "7 - version contents"
+Successfully applied 1 migration to schema "public", now at version v7 (execution time 00:46.888s)
+app sẵn sàng sau 66.1 s (gồm migration)
+## kích thước trước (byte)
+diagram_versions 634068992
+diagrams 498393088
+diagram_shares 6004736
+users 663552
+flyway_schema_history 81920
+export_jobs 49152
+refresh_tokens 32768
+## kích thước sau (byte)
+diagram_contents 631873536
+diagrams 498393088
+diagram_versions 50020352
+diagram_shares 6004736
+users 663552
+flyway_schema_history 81920
+export_jobs 49152
+refresh_tokens 32768

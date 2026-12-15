@@ -5,6 +5,7 @@ import com.diagramio.domain.auth.AuthService;
 import com.diagramio.domain.auth.PasswordHasher;
 import com.diagramio.domain.auth.RefreshTokenRepository;
 import com.diagramio.domain.auth.TokenIssuer;
+import com.diagramio.domain.ratelimit.RateLimiter;
 import com.diagramio.domain.user.UserRepository;
 import com.diagramio.domain.user.UserService;
 import com.diagramio.infrastructure.security.JwtProperties;
@@ -31,9 +32,12 @@ public class AuthConfig {
                                    TokenIssuer tokenIssuer,
                                    TransactionRunner transactionRunner,
                                    JwtProperties jwtProperties,
-                                   Clock clock) {
+                                   Clock clock,
+                                   RateLimiter rateLimiter,
+                                   RateLimitProperties rateLimitProperties) {
         return new AuthService(userRepository, refreshTokenRepository, passwordHasher, tokenIssuer,
-                transactionRunner, Duration.ofDays(jwtProperties.refreshTokenDays()), clock);
+                transactionRunner, Duration.ofDays(jwtProperties.refreshTokenDays()), clock, rateLimiter,
+                rateLimitProperties.loginFailureLimit());
     }
 
     @Bean

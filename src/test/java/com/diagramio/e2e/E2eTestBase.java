@@ -2,6 +2,7 @@ package com.diagramio.e2e;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.diagramio.TestDatabase;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Predicate;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -28,12 +30,22 @@ import org.testcontainers.containers.PostgreSQLContainer;
  * <p>The container is a JVM-wide singleton started in a static block (not {@code @Container}),
  * so every E2E class shares one container and one cached Spring context. If Docker is not
  * available the static block throws and the suite fails loudly instead of being skipped.
+ *
+ * <p>Spring Boot tests turn metrics export off by default; {@code @AutoConfigureObservability}
+ * turns it back on so the app runs as in production, including the Prometheus registry on the
+ * management port (random in tests, see {@code LocalManagementPort}).
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        // Mọi request của bộ E2E đến từ 127.0.0.1: giới hạn theo địa chỉ client (B5) đặt cao như khi đo hiệu năng, để
+        // các bước đăng ký, đăng nhập của fixture không bị chặn. Giới hạn số lần sai theo email giữ như thật.
+        // RateLimitE2eTest kiểm tra giới hạn theo địa chỉ với giới hạn thấp.
+        "diagramio.rate-limit.credentials-per-ip.capacity=1000000",
+        "diagramio.rate-limit.refresh-per-ip.capacity=1000000"})
+@AutoConfigureObservability(tracing = false)
 public abstract class E2eTestBase {
 
     @ServiceConnection
-    static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:15-alpine");
+    static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(TestDatabase.POSTGRES_IMAGE);
 
     static {
         postgres.start();
@@ -138,6 +150,16 @@ public abstract class E2eTestBase {
         }
 
         public Res send() {
+            HttpResponse<String> r = exchange(HttpResponse.BodyHandlers.ofString());
+            return new Res(r.statusCode(), r);
+        }
+
+        /** Như {@link #send()} nhưng giữ nguyên body dạng byte (file PNG, PDF tải về). */
+        public HttpResponse<byte[]> sendBytes() {
+            return exchange(HttpResponse.BodyHandlers.ofByteArray());
+        }
+
+        private <T> HttpResponse<T> exchange(HttpResponse.BodyHandler<T> handler) {
             String url = path.startsWith("http") ? path : "http://localhost:" + port + path;
             HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(60));
@@ -145,8 +167,7 @@ public abstract class E2eTestBase {
             b.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                     : HttpRequest.BodyPublishers.ofString(body));
             try {
-                HttpResponse<String> r = HTTP.send(b.build(), HttpResponse.BodyHandlers.ofString());
-                return new Res(r.statusCode(), r);
+                return HTTP.send(b.build(), handler);
             } catch (Exception e) {
                 throw new RuntimeException(method + " " + url + " failed", e);
             }

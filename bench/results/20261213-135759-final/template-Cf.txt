@@ -1,0 +1,26 @@
+# CSDL mẫu bench_template_cf: bench_template + migration của 62115a87c9aac32b3f7907391da763721e098488
+Migrating schema "public" to version "4 - phase2 indexes"
+Migrating schema "public" to version "5 - refresh token family"
+Migrating schema "public" to version "6 - export jobs"
+Migrating schema "public" to version "7 - version contents"
+Migrating schema "public" to version "8 - diagram content hash not null"
+Migrating schema "public" to version "9 - diagram ops"
+Successfully applied 6 migrations to schema "public", now at version v9 (execution time 01:21.113s)
+app sẵn sàng sau 101.7 s (gồm migration)
+## kích thước trước (byte)
+diagram_versions 634068992
+diagrams 485982208
+diagram_shares 5390336
+users 663552
+flyway_schema_history 81920
+refresh_tokens 24576
+## kích thước sau (byte)
+diagram_contents 631873536
+diagrams 552067072
+diagram_versions 50020352
+diagram_shares 5857280
+users 663552
+flyway_schema_history 81920
+export_jobs 49152
+refresh_tokens 32768
+diagram_ops 16384

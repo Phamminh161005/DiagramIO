@@ -2,7 +2,8 @@ openapi: 3.1.0
 info:
   description: "REST API cho dịch vụ vẽ sơ đồ UML/ERD trực tuyến. Đăng nhập lấy access\
     \ token (bearerAuth), hoặc dùng token của link chia sẻ qua header X-Share-Token\
-    \ (shareToken) để xem/sửa sơ đồ được chia sẻ."
+    \ (shareToken) để xem/sửa sơ đồ được chia sẻ. Mọi endpoint: body lớn hơn 4 MB\
+    \ bị từ chối với mã 413 trước khi được đọc (giới hạn 2 MB của data vẫn trả 400)."
   title: DiagramIO API
   version: v1
 servers:
@@ -23,10 +24,16 @@ tags:
 - description: Truy xuất sơ đồ công khai thông qua mã chia sẻ (Không yêu cầu đăng
     nhập)
   name: Public Sharing
+- description: "Sửa sơ đồ theo thao tác trên từng phần tử, bắt kịp thao tác đã lỡ\
+    . Sự kiện thời gian thực: WebSocket STOMP tại /api/v1/ws, gửi Authorization: Bearer\
+    \ <token> hoặc X-Share-Token trong khung CONNECT, rồi SUBSCRIBE /topic/diagrams/{id}."
+  name: Collaboration
 - description: "Đăng ký, đăng nhập, refresh token, đăng xuất"
   name: Auth
 - description: Tài khoản của người đang đăng nhập
   name: Users
+- description: "Xuất sơ đồ ra SVG, PNG, PDF, JSON qua hàng đợi và worker riêng"
+  name: Export
 paths:
   /api/v1/auth/login:
     post:
@@ -56,12 +63,44 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Sai email hoặc mật khẩu
+        "429":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Quá nhiều request từ cùng một địa chỉ client (đăng nhập và\
+            \ đăng ký dùng chung giới hạn, mặc định 20 lần mỗi phút; refresh token\
+            \ 60 lần mỗi phút); hoặc email này đã đăng nhập sai liên tiếp quá nhiề\
+            u lần (mặc định 5 lần, sau đó một lần mỗi 3 phút). Khi đó cả mật khẩu\
+            \ đúng cũng phải chờ; đăng nhập đúng thì số lần sai được xóa. Email chư\
+            a đăng ký cũng bị đếm như vậy"
+          headers:
+            Retry-After:
+              description: Số giây nên chờ trước khi thử lại
+              schema:
+                type: integer
+              style: simple
+        "503":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Đang có quá nhiều phép băm mật khẩu chạy cùng lúc; thử lại
+            sau Retry-After giây; lần thử này không bị tính là sai
+          headers:
+            Retry-After:
+              description: Số giây nên chờ trước khi thử lại
+              schema:
+                type: integer
+              style: simple
       security: []
       summary: "Đăng nhập bằng email/mật khẩu, cấp access token và refresh token"
       tags:
       - Auth
   /api/v1/auth/logout:
     post:
+      description: Các phiên đăng nhập khác của người dùng (thiết bị khác) không bị
+        ảnh hưởng. Access token đã cấp vẫn dùng được tới khi hết hạn (15 phút).
       operationId: logout
       requestBody:
         content:
@@ -71,7 +110,7 @@ paths:
         required: true
       responses:
         "204":
-          description: Đã thu hồi refresh token
+          description: Đã thu hồi refresh token của phiên
         "400":
           content:
             '*/*':
@@ -86,11 +125,17 @@ paths:
           description: Chưa đăng nhập (chỉ cầm token chia sẻ là chưa đủ)
       security:
       - bearerAuth: []
-      summary: Thu hồi refresh token hiện tại
+      summary: "Đăng xuất: thu hồi refresh token hiện tại và mọi token cùng phiên\
+        \ đăng nhập"
       tags:
       - Auth
   /api/v1/auth/refresh-token:
     post:
+      description: "Token mới thuộc cùng phiên đăng nhập với token cũ. Gửi lại mộ\
+        t token đã đổi (hoặc đã đăng xuất) nghĩa là có hai bên cùng cầm nó: mọi refresh\
+        \ token của phiên đó bị thu hồi, kể cả token mới nhất, và người dùng phải\
+        \ đăng nhập lại (OAuth 2.0 Security BCP). Hai request đồng thời cùng một token\
+        \ cũng vậy: client nên chỉ refresh một lần tại một thời điểm."
       operationId: refreshToken
       requestBody:
         content:
@@ -116,7 +161,22 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-          description: "Refresh token sai, hết hạn hoặc đã dùng"
+          description: "Refresh token sai, hết hạn hoặc đã dùng (đã dùng thì cả phiê\
+            n đăng nhập bị thu hồi)"
+        "429":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Quá nhiều request từ cùng một địa chỉ client (đăng nhập và\
+            \ đăng ký dùng chung giới hạn, mặc định 20 lần mỗi phút; refresh token\
+            \ 60 lần mỗi phút)"
+          headers:
+            Retry-After:
+              description: Số giây nên chờ trước khi thử lại
+              schema:
+                type: integer
+              style: simple
       security: []
       summary: Đổi refresh token lấy cặp token mới (token cũ bị thu hồi)
       tags:
@@ -150,6 +210,33 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Email hoặc username đã tồn tại
+        "429":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Quá nhiều request từ cùng một địa chỉ client (đăng nhập và\
+            \ đăng ký dùng chung giới hạn, mặc định 20 lần mỗi phút; refresh token\
+            \ 60 lần mỗi phút)"
+          headers:
+            Retry-After:
+              description: Số giây nên chờ trước khi thử lại
+              schema:
+                type: integer
+              style: simple
+        "503":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Đang có quá nhiều phép băm mật khẩu chạy cùng lúc; thử lại
+            sau Retry-After giây
+          headers:
+            Retry-After:
+              description: Số giây nên chờ trước khi thử lại
+              schema:
+                type: integer
+              style: simple
       security: []
       summary: Đăng ký tài khoản mới
       tags:
@@ -157,7 +244,8 @@ paths:
   /api/v1/diagrams:
     get:
       description: "Lọc theo loại (UML/ERD), tìm theo tên, phân trang (size tối đ\
-        a 100)."
+        a 100). Sắp xếp: mới sửa trước (updatedAt giảm dần), cùng thời điểm thì theo\
+        \ id, nên thứ tự giữa các trang ổn định."
       operationId: getMyDiagrams
       parameters:
       - description: Tìm theo tên (không phân biệt hoa thường)
@@ -246,7 +334,8 @@ paths:
       - Diagrams
   /api/v1/diagrams/public:
     get:
-      description: Không cần đăng nhập.
+      description: "Không cần đăng nhập. Sắp xếp: mới sửa trước (updatedAt giảm dầ\
+        n), rồi theo id."
       operationId: getPublicDiagrams
       parameters:
       - in: query
@@ -331,7 +420,10 @@ paths:
       - Diagrams
     get:
       description: "Sơ đồ công khai: ai cũng xem được. Riêng tư: owner hoặc người\
-        \ có link chia sẻ (view/edit)."
+        \ có link chia sẻ (view/edit). Response có ETag W/\"<version>\"; gửi lại ETag\
+        \ đó trong If-None-Match thì nhận 304 không kèm nội dung nếu sơ đồ chưa đổ\
+        i. Quyền xem luôn được kiểm tra trước, nên người không có quyền vẫn nhận 401/403/404\
+        \ chứ không bao giờ nhận 304."
       operationId: getById
       parameters:
       - in: path
@@ -340,6 +432,12 @@ paths:
         schema:
           type: string
           format: uuid
+      - description: "ETag của bản client đang có, ví dụ W/\"3\""
+        in: header
+        name: If-None-Match
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           content:
@@ -347,6 +445,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/DiagramResponse"
           description: Chi tiết sơ đồ
+          headers:
+            Cache-Control:
+              description: "no-cache, private"
+              schema:
+                type: string
+              style: simple
+            ETag:
+              description: W/"<version>"
+              schema:
+                type: string
+              style: simple
+        "304":
+          description: Sơ đồ chưa đổi so với ETag trong If-None-Match (không có nội
+            dung)
         "400":
           content:
             '*/*':
@@ -398,7 +510,13 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/DiagramResponse"
-          description: "Đã cập nhật, version tăng 1"
+          description: "Đã cập nhật, version tăng 1; ETag là của version mới"
+          headers:
+            ETag:
+              description: W/"<version>"
+              schema:
+                type: string
+              style: simple
         "400":
           content:
             '*/*':
@@ -432,6 +550,275 @@ paths:
       summary: Cập nhật sơ đồ
       tags:
       - Diagrams
+  /api/v1/diagrams/{id}/content:
+    patch:
+      description: "Owner hoặc người có link edit. Thao tác: node.add {node}, node.update\
+        \ {id, set, unset}, node.remove {id} (xóa luôn các edge nối vào), edge.add\
+        \ {edge: id, source, target}, edge.update {id, set, unset}, edge.remove {id}.\
+        \ Áp lần lượt lên bản mới nhất, version tăng 1; hai người sửa hai phần tử\
+        \ khác nhau không bao giờ nhận 409, sửa cùng một trường thì lần áp sau thắ\
+        ng. Thao tác lên phần tử không còn (hay add trùng id) chỉ bị từ chối riêng\
+        \ nó, trong rejected. Thao tác sai cấu trúc, hay nội dung sau khi áp vượt\
+        \ 2 MB: 400, không ghi gì."
+      operationId: applyOperations
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApplyOperationsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApplyOperationsResponse"
+          description: Đã áp; ETag là của version mới
+          headers:
+            ETag:
+              description: W/"<version>"
+              schema:
+                type: string
+              style: simple
+        "400":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Thao tác sai cấu trúc, hoặc sơ đồ sau khi áp vượt 2 MB"
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Chưa đăng nhập và không có link
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không đủ quyền với sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không tìm thấy sơ đồ
+        "409":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: baseVersion lớn hơn version hiện tại
+      summary: Sửa sơ đồ bằng một lô thao tác
+      tags:
+      - Collaboration
+  /api/v1/diagrams/{id}/export:
+    get:
+      description: "Chỉ bật khi diagramio.export.mode=sync: vẽ trong luồng xử lý request,\
+        \ cách làm trước B6. Chế độ mặc định (bất đồng bộ) trả 404, dùng POST /api/v1/diagrams/{id}/exports."
+      operationId: exportNow
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: "svg, png, pdf hoặc json"
+        in: query
+        name: format
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+          description: "File, kèm Content-Disposition"
+        "400":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "format không phải svg, png, pdf, json"
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Chưa đăng nhập và không có link của sơ đồ (khách xem sơ đồ
+            công khai cũng phải đăng nhập mới xuất được)
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không đủ quyền với sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Không tìm thấy sơ đồ hoặc job, hoặc chế độ xuất này đang tắ\
+            t"
+      summary: "Xuất sơ đồ ngay trong request (đồng bộ, để so sánh)"
+      tags:
+      - Export
+  /api/v1/diagrams/{id}/exports:
+    post:
+      description: "Xếp một job vào hàng đợi rồi trả ngay. Nội dung sơ đồ được ché\
+        p vào job lúc này, nên file đúng version hiện tại dù sơ đồ đổi sau. Hỏi trạ\
+        ng thái ở Location (gợi ý mỗi Retry-After giây). Người xem được sơ đồ và có\
+        \ tài khoản hoặc link của sơ đồ."
+      operationId: request
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExportRequest"
+        required: true
+      responses:
+        "202":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ExportJobResponse"
+          description: "Đã nhận, job đang chờ"
+          headers:
+            Location:
+              description: Đường dẫn trạng thái job
+              schema:
+                type: string
+              style: simple
+            Retry-After:
+              description: Số giây nên chờ trước khi hỏi trạng thái
+              schema:
+                type: integer
+              style: simple
+        "400":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "format không phải svg, png, pdf, json"
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Chưa đăng nhập và không có link của sơ đồ (khách xem sơ đồ
+            công khai cũng phải đăng nhập mới xuất được)
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không đủ quyền với sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Không tìm thấy sơ đồ hoặc job, hoặc chế độ xuất này đang tắ\
+            t"
+        "429":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Đã có quá nhiều job của bạn đang chờ (mặc định 5); thử lại
+            khi một job xong
+          headers:
+            Retry-After:
+              description: Số giây nên chờ trước khi thử lại
+              schema:
+                type: integer
+              style: simple
+      summary: Yêu cầu xuất sơ đồ (bất đồng bộ)
+      tags:
+      - Export
+  /api/v1/diagrams/{id}/ops:
+    get:
+      description: "Owner hoặc người có link (view/edit), hay tài khoản bất kỳ vớ\
+        i sơ đồ công khai; khách vô danh 401 kể cả với sơ đồ công khai (như WebSocket,\
+        \ lịch sử phiên bản). Cho client lỡ sự kiện (thấy version nhảy cóc) bắt kị\
+        p: áp các lô theo thứ tự là tới version hiện tại. 410 khi không bắt kịp đư\
+        ợc bằng nhật ký (có PUT hay khôi phục ở giữa, lô đã quá cũ, hoặc tổng dung\
+        \ lượng lớn hơn cả sơ đồ): tải lại sơ đồ."
+      operationId: operationsSince
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Version client đang có
+        example: 41
+        in: query
+        name: since
+        required: true
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/OperationsSinceResponse"
+          description: "Các lô thao tác sau since, theo thứ tự version"
+        "400":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: since âm hoặc lớn hơn version hiện tại
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Chưa đăng nhập và không có link
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không đủ quyền với sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không tìm thấy sơ đồ
+        "410":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Không bắt kịp được bằng nhật ký, tải lại sơ đồ"
+      summary: Các thao tác sau một version
+      tags:
+      - Collaboration
   /api/v1/diagrams/{id}/shares:
     get:
       description: Chỉ chủ sở hữu (Owner) mới có quyền truy cập.
@@ -530,8 +917,9 @@ paths:
       - Diagram Sharing
   /api/v1/diagrams/{id}/shares/{share_id}:
     delete:
-      description: Vô hiệu hóa liên kết chia sẻ ngay lập tức. Chỉ chủ sở hữu mới có
-        quyền.
+      description: "Vô hiệu hóa liên kết chia sẻ ngay lập tức: request tiếp theo dù\
+        ng token, ở bất kỳ instance nào, đều bị từ chối. Chỉ chủ sở hữu mới có quyề\
+        n."
       operationId: revokeShare
       parameters:
       - in: path
@@ -567,13 +955,21 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Không tìm thấy sơ đồ hoặc liên kết chia sẻ
+        "503":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Tạm thời không đổi được link một cách an toàn (cache dùng\
+            \ chung không phản hồi); link giữ nguyên, thử lại sau Retry-After giây"
       security:
       - bearerAuth: []
       summary: Thu hồi liên kết chia sẻ
       tags:
       - Diagram Sharing
     patch:
-      description: Đổi mức quyền (view <-> edit). Chỉ chủ sở hữu mới có quyền.
+      description: "Đổi mức quyền (view <-> edit). Chỉ chủ sở hữu mới có quyền. Quyề\
+        n mới có hiệu lực ngay từ request tiếp theo của người cầm link, ở mọi instance."
       operationId: updateShare
       parameters:
       - in: path
@@ -625,6 +1021,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Không tìm thấy sơ đồ hoặc liên kết chia sẻ
+        "503":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Tạm thời không đổi được link một cách an toàn (cache dùng\
+            \ chung không phản hồi); link giữ nguyên, thử lại sau Retry-After giây"
       security:
       - bearerAuth: []
       summary: Thay đổi mức độ quyền chia sẻ
@@ -750,7 +1153,14 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/DiagramVersionResponse"
-          description: Chi tiết phiên bản
+          description: "Chi tiết phiên bản. Phiên bản là snapshot bất biến nên client\
+            \ được giữ mãi (Cache-Control: private, max-age=31536000, immutable)"
+          headers:
+            Cache-Control:
+              description: "max-age=31536000, private, immutable"
+              schema:
+                type: string
+              style: simple
         "401":
           content:
             '*/*':
@@ -824,6 +1234,103 @@ paths:
       summary: Khôi phục sơ đồ về phiên bản đã chọn
       tags:
       - Diagram versions
+  /api/v1/exports/{jobId}:
+    get:
+      description: Ai xuất được sơ đồ thì xem được job của sơ đồ đó (kiểm tra lại
+        quyền mỗi lần hỏi).
+      operationId: status
+      parameters:
+      - in: path
+        name: jobId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ExportJobResponse"
+          description: "Trạng thái; khi done có downloadUrl, khi failed có error.\
+            \ Job chưa xong thì có Retry-After"
+          headers:
+            Retry-After:
+              description: Số giây nên chờ trước khi hỏi lại
+              schema:
+                type: integer
+              style: simple
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Chưa đăng nhập và không có link của sơ đồ (khách xem sơ đồ
+            công khai cũng phải đăng nhập mới xuất được)
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không đủ quyền với sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Không tìm thấy sơ đồ hoặc job, hoặc chế độ xuất này đang tắ\
+            t"
+      summary: Trạng thái một job xuất
+      tags:
+      - Export
+  /api/v1/exports/{jobId}/file:
+    get:
+      operationId: file
+      parameters:
+      - in: path
+        name: jobId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+          description: "File (image/svg+xml, image/png, application/pdf hoặc application/json),\
+            \ kèm Content-Disposition"
+        "401":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Chưa đăng nhập và không có link của sơ đồ (khách xem sơ đồ
+            công khai cũng phải đăng nhập mới xuất được)
+        "403":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Không đủ quyền với sơ đồ
+        "404":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Không tìm thấy sơ đồ hoặc job, hoặc chế độ xuất này đang tắ\
+            t"
+        "409":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Job chưa xong hoặc đã thất bại
+      summary: Tải file của một job đã xong
+      tags:
+      - Export
   /api/v1/health:
     get:
       operationId: health
@@ -850,13 +1357,20 @@ paths:
       - System
   /api/v1/shares/{token}:
     get:
-      description: Ai có token hợp lệ đều có thể xem cấu trúc sơ đồ và quyền tương
-        ứng (view/edit).
+      description: "Ai có token hợp lệ đều có thể xem cấu trúc sơ đồ và quyền tươ\
+        ng ứng (view/edit). ETag W/\"<version>-<role>\" đổi khi sơ đồ đổi hoặc quyề\
+        n của link đổi; link đã thu hồi luôn trả 404, kể cả khi gửi If-None-Match."
       operationId: getSharedDiagram
       parameters:
       - in: path
         name: token
         required: true
+        schema:
+          type: string
+      - description: "ETag của bản client đang có, ví dụ W/\"3-view\""
+        in: header
+        name: If-None-Match
+        required: false
         schema:
           type: string
       responses:
@@ -866,6 +1380,14 @@ paths:
               schema:
                 $ref: "#/components/schemas/SharedDiagramResponse"
           description: Sơ đồ và quyền của token (view/edit)
+          headers:
+            ETag:
+              description: W/"<version>-<role>"
+              schema:
+                type: string
+              style: simple
+        "304":
+          description: Sơ đồ và quyền của link chưa đổi so với If-None-Match
         "404":
           content:
             '*/*':
@@ -921,6 +1443,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Chưa đăng nhập (chỉ cầm token chia sẻ là chưa đủ)
+        "503":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: "Đang có quá nhiều phép băm mật khẩu chạy cùng lúc (B5); thử\
+            \ lại sau Retry-After giây, mật khẩu chưa đổi"
+          headers:
+            Retry-After:
+              description: Số giây nên chờ trước khi thử lại
+              schema:
+                type: integer
+              style: simple
       security:
       - bearerAuth: []
       summary: Đổi mật khẩu (yêu cầu mật khẩu cũ)
@@ -928,12 +1463,78 @@ paths:
       - Users
 components:
   schemas:
+    ApplyOperationsRequest:
+      type: object
+      properties:
+        baseVersion:
+          type: integer
+          format: int32
+          description: Version của sơ đồ client đang thấy. Cũ hơn version hiện tại
+            vẫn được áp (thao tác nhắm vào từng phần tử); lớn hơn thì 409.
+          example: 41
+        clientId:
+          type: string
+          description: "Id client tự đặt, được gửi kèm sự kiện để client nhận ra thao\
+            \ tác của chính mình"
+          example: tab-3f2a
+          maxLength: 64
+          minLength: 1
+        ops:
+          type: array
+          description: "1 tới 1000 thao tác, áp lần lượt"
+          example:
+          - op: node.update
+            id: n7
+            set:
+              x: 320
+      required:
+      - baseVersion
+      - ops
+    ApplyOperationsResponse:
+      type: object
+      properties:
+        applied:
+          type: array
+          description: Chỉ số các thao tác đã áp
+          example:
+          - 0
+          - 2
+          items:
+            type: integer
+            format: int32
+        rejected:
+          type: array
+          items:
+            $ref: "#/components/schemas/RejectedOperation"
+        version:
+          type: integer
+          format: int32
+          description: Version sau khi áp; bằng version cũ nếu không thao tác nào
+            áp được
+          example: 42
+    Batch:
+      type: object
+      properties:
+        actorId:
+          type: string
+          format: uuid
+        clientId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        ops:
+          type: array
+          description: "Các thao tác đã áp của lần PATCH, dạng như trong request"
+        version:
+          type: integer
+          format: int32
+          example: 44
     ChangePasswordRequest:
       type: object
       properties:
         currentPassword:
           type: string
-          maxLength: 255
           minLength: 1
         newPassword:
           type: string
@@ -1053,9 +1654,8 @@ components:
             edges: []
         diagramId:
           type: string
-          maxLength: 255
-          minLength: 1
-        diagramType:
+          format: uuid
+        id:
           type: string
           format: uuid
         note:
@@ -1095,6 +1695,62 @@ components:
         timestamp:
           type: string
           format: date-time
+    ExportJobResponse:
+      type: object
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        diagramId:
+          type: string
+          format: uuid
+        downloadUrl:
+          type: string
+          description: Đường dẫn tải file (chỉ khi done)
+        error:
+          type: string
+          description: Lý do thất bại (chỉ khi failed)
+        finishedAt:
+          type: string
+          format: date-time
+        format:
+          type: string
+          enum:
+          - svg
+          - png
+          - pdf
+          - json
+        id:
+          type: string
+          format: uuid
+          description: Mã job (UUID ngẫu nhiên)
+        renderedVersion:
+          type: integer
+          format: int32
+          description: "Version của sơ đồ được xuất: nội dung lúc tạo job, sơ đồ đ\
+            ổi sau đó không ảnh hưởng"
+        status:
+          type: string
+          description: "queued: đang chờ; running: đang vẽ; done: xong, tải ở downloadUrl;\
+            \ failed: thất bại sau số lần thử tối đa (xem error)"
+          enum:
+          - queued
+          - running
+          - done
+          - failed
+    ExportRequest:
+      type: object
+      properties:
+        format:
+          type: string
+          description: Định dạng file
+          enum:
+          - svg
+          - png
+          - pdf
+          - json
+          example: png
+          minLength: 1
     LoginRequest:
       type: object
       properties:
@@ -1104,6 +1760,18 @@ components:
         password:
           type: string
           minLength: 1
+    OperationsSinceResponse:
+      type: object
+      properties:
+        batches:
+          type: array
+          items:
+            $ref: "#/components/schemas/Batch"
+        version:
+          type: integer
+          format: int32
+          description: Version hiện tại của sơ đồ
+          example: 45
     PageResponseDiagramSummaryResponse:
       type: object
       properties:
@@ -1144,6 +1812,16 @@ components:
           type: string
           maxLength: 50
           minLength: 0
+    RejectedOperation:
+      type: object
+      properties:
+        index:
+          type: integer
+          format: int32
+          example: 1
+        reason:
+          type: string
+          example: node n3 does not exist
     RestoreVersionResponse:
       type: object
       properties:

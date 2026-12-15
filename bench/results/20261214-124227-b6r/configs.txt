@@ -1,0 +1,3 @@
+C6 HEAD e2f722fc0cee18814c10a4074f4d0653e32d84e8 --diagramio.cache.mode=two-level
+C6i HEAD e2f722fc0cee18814c10a4074f4d0653e32d84e8 --diagramio.cache.mode=two-level
+C6w2i HEAD e2f722fc0cee18814c10a4074f4d0653e32d84e8 --diagramio.cache.mode=two-level

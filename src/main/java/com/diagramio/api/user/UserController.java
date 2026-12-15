@@ -7,6 +7,7 @@ import com.diagramio.api.user.dto.UserResponse;
 import com.diagramio.config.OpenApiConfig;
 import com.diagramio.domain.user.UserService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -14,6 +15,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.UUID;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -50,6 +52,11 @@ public class UserController {
     @ApiResponse(responseCode = "400", description = "Mật khẩu cũ sai hoặc mật khẩu mới ngoài 8-72 ký tự",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "401", description = "Chưa đăng nhập (chỉ cầm token chia sẻ là chưa đủ)",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "503", description = "Đang có quá nhiều phép băm mật khẩu chạy cùng lúc (B5); thử lại "
+            + "sau Retry-After giây, mật khẩu chưa đổi",
+            headers = @Header(name = HttpHeaders.RETRY_AFTER, description = "Số giây nên chờ trước khi thử lại",
+                    schema = @Schema(types = "integer")),
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     public void changePassword(@CurrentUser UUID userId,
                                @Valid @RequestBody ChangePasswordRequest request) {
